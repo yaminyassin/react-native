@@ -4,7 +4,7 @@
  * This source code is licensed under the MIT license found in the
  * LICENSE file in the root directory of this source tree.
  *
- * @generated SignedSource<<66aaf543604d8655ee8801a948754d0e>>
+ * @generated SignedSource<<6c02cc2b5ef65880d2780836487ae869>>
  */
 
 /**
@@ -39,6 +39,7 @@ import com.facebook.react.common.ReactConstants
 import com.facebook.react.internal.featureflags.ReactNativeFeatureFlags
 import com.facebook.react.uimanager.BackgroundStyleApplicator
 import com.facebook.react.uimanager.HasChildPressedStateDelay
+import com.facebook.react.uimanager.HasPointerEvents
 import com.facebook.react.uimanager.LengthPercentage
 import com.facebook.react.uimanager.LengthPercentageType
 import com.facebook.react.uimanager.MeasureSpecAssertions
@@ -98,7 +99,8 @@ constructor(context: Context, private val fpsListener: FpsListener? = null) :
     HasScrollEventThrottle,
     HasSmoothScroll,
     VirtualViewContainer,
-    HasChildPressedStateDelay {
+    HasChildPressedStateDelay,
+    HasPointerEvents {
 
   private companion object {
     private var scrollerField: java.lang.reflect.Field? = null
@@ -114,7 +116,7 @@ constructor(context: Context, private val fpsListener: FpsListener? = null) :
   override var lastScrollDispatchTime: Long = 0L
   override var hasChildPressedStateDelay: Boolean? = null
 
-  open var pointerEvents: PointerEvents = PointerEvents.AUTO
+  override var pointerEvents: PointerEvents = PointerEvents.AUTO
     set(value) {
       field = value
       ImportantForInteractionHelper.setImportantForInteraction(this, value, _overflow)
