@@ -216,7 +216,10 @@ class ReadOnlyNode extends EventTarget {
     return NativeDOM.compareDocumentPosition(shadowNode, otherShadowNode);
   }
 
-  contains(otherNode: ReadOnlyNode): boolean {
+  contains(otherNode: ReadOnlyNode | null): boolean {
+    if (otherNode == null) {
+      return false;
+    }
     if (otherNode === this) {
       return true;
     }
