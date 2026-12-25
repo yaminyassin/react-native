@@ -17,7 +17,6 @@ import com.facebook.react.R
 import com.facebook.react.bridge.UiThreadUtil
 import com.facebook.react.common.ReactConstants
 import com.facebook.react.touch.ReactHitSlopView
-import java.util.EnumSet
 
 /**
  * Class responsible for identifying which react view should handle a given {@link MotionEvent}. It
@@ -159,13 +158,6 @@ public object TouchTargetHelper {
     return currentView
   }
 
-  private enum class TouchTargetReturnType {
-    /** Allow returning the view passed in through the parameters. */
-    SELF,
-    /** Allow returning children of the view passed in through parameters. */
-    CHILD,
-  }
-
   /**
    * Returns the touch target View that is either viewGroup or one of its descendants. This is a
    * recursive DFS since the entire tree must be parsed until the target is found. If the search
@@ -176,26 +168,26 @@ public object TouchTargetHelper {
    * target, which is incorrect. NB: This modifies the eventCoords to always be relative to the
    * current viewGroup. When the method returns, it will contain the eventCoords relative to the
    * targetView found.
+   *
+   * @param isPointInView the result of [isTouchPointInView] for the view
+   * @param canBeSelf whether the view itself can be the target
+   * @param canBeChild whether its descendants can
    */
   private fun findTouchTargetView(
       eventCoords: FloatArray,
       view: View,
-      allowReturnTouchTargetTypes: EnumSet<TouchTargetReturnType>,
+      isPointInView: Boolean,
+      canBeSelf: Boolean,
+      canBeChild: Boolean,
       pathAccumulator: MutableList<ViewTarget>?,
   ): View? {
     // We prefer returning a child, so we check for a child that can handle the touch first
-    if (allowReturnTouchTargetTypes.contains(TouchTargetReturnType.CHILD) && view is ViewGroup) {
+    if (canBeChild && view is ViewGroup) {
       val viewGroup = view
-      if (!isTouchPointInView(eventCoords[0], eventCoords[1], view)) {
+      if (!isPointInView) {
         // We don't allow touches on views that are outside the bounds of an `overflow: hidden` and
         // `overflow: scroll` View.
         if (view is ReactOverflowViewWithInset) {
-          // If the touch point is outside of the overflow inset for the view, we can safely ignore
-          // it.
-          if (!isTouchPointInViewWithOverflowInset(eventCoords[0], eventCoords[1], view)) {
-            return null
-          }
-
           val overflow = view.overflow
           if (ViewProps.HIDDEN == overflow || ViewProps.SCROLL == overflow) {
             return null
@@ -239,14 +231,7 @@ public object TouchTargetHelper {
     }
 
     // Check if parent can handle the touch after the children
-    if (
-        allowReturnTouchTargetTypes.contains(TouchTargetReturnType.SELF) &&
-            isTouchPointInView(eventCoords[0], eventCoords[1], view)
-    ) {
-      return view
-    }
-
-    return null
+    return if (canBeSelf && isPointInView) view else null
   }
 
   /**
@@ -306,7 +291,9 @@ public object TouchTargetHelper {
     // BaseViewManager applies skewX / skewY through View.setAnimationMatrix, which is composed
     // for drawing but not exposed via View.getMatrix(); fall back to the stashed matrix so hit
     // testing follows the rendered parallelogram and not the original rectangle.
-    val skewMatrix = child.getTag(R.id.skew_animation_matrix) as? Matrix
+    val skewMatrix =
+        if (BaseViewManager.sHasSkewedViews) child.getTag(R.id.skew_animation_matrix) as? Matrix
+        else null
     val matrix = skewMatrix ?: child.matrix
     if (!matrix.isIdentity) {
       val inverseMatrix = inverseMatrix
@@ -333,6 +320,18 @@ public object TouchTargetHelper {
       view: View,
       pathAccumulator: MutableList<ViewTarget>? = null,
   ): View? {
+    val isPointInView = isTouchPointInView(eventCoords[0], eventCoords[1], view)
+    if (
+        !isPointInView &&
+            (view !is ViewGroup ||
+                view is ReactOverflowViewWithInset &&
+                    !isTouchPointInViewWithOverflowInset(eventCoords[0], eventCoords[1], view))
+    ) {
+      // Neither the view nor what is in it. This comes first because it is so for most of the views
+      // around the target, and touches move often.
+      return null
+    }
+
     var pointerEvents =
         if (view is ReactPointerEventsView) {
           view.pointerEvents
@@ -363,7 +362,9 @@ public object TouchTargetHelper {
             findTouchTargetView(
                 eventCoords,
                 view,
-                EnumSet.of(TouchTargetReturnType.SELF),
+                isPointInView,
+                canBeSelf = true,
+                canBeChild = false,
                 pathAccumulator,
             )
         targetView?.let { pathAccumulator?.add(ViewTarget(view.id, view)) }
@@ -375,7 +376,9 @@ public object TouchTargetHelper {
             findTouchTargetView(
                 eventCoords,
                 view,
-                EnumSet.of(TouchTargetReturnType.CHILD),
+                isPointInView,
+                canBeSelf = false,
+                canBeChild = true,
                 pathAccumulator,
             )
 
@@ -390,7 +393,7 @@ public object TouchTargetHelper {
         // Note that this currently only applies to Nodes/FlatViewGroup as it's the only class that
         // is both a ViewGroup and ReactCompoundView (ReactTextView is a ReactCompoundView but not a
         // ViewGroup).
-        if (view is ReactCompoundView && isTouchPointInView(eventCoords[0], eventCoords[1], view)) {
+        if (view is ReactCompoundView && isPointInView) {
           val reactTag =
               (view as ReactCompoundView).reactTagForTouch(eventCoords[0], eventCoords[1])
           // make sure we exclude the View itself because of the PointerEvents.BOX_NONE
@@ -409,7 +412,7 @@ public object TouchTargetHelper {
         // Either this view or one of its children is the target
         if (
             view is ReactCompoundViewGroup &&
-                isTouchPointInView(eventCoords[0], eventCoords[1], view) &&
+                isPointInView &&
                 view.interceptsTouchEvent(eventCoords[0], eventCoords[1])
         ) {
           pathAccumulator?.add(ViewTarget(view.id, view))
@@ -420,7 +423,9 @@ public object TouchTargetHelper {
             findTouchTargetView(
                 eventCoords,
                 view,
-                EnumSet.of(TouchTargetReturnType.SELF, TouchTargetReturnType.CHILD),
+                isPointInView,
+                canBeSelf = true,
+                canBeChild = true,
                 pathAccumulator,
             )
         result?.let { pathAccumulator?.add(ViewTarget(view.id, view)) }
