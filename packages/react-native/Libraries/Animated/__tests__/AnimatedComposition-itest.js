@@ -12,6 +12,8 @@ import '@react-native/fantom/src/setUpDefaultReactNativeEnvironment';
 
 import type {HostInstance} from 'react-native';
 
+import {setAnimationTimeProvider} from '../AnimationTimingUtils';
+import {DRIVERS} from './AnimatedFantomTestUtils';
 import * as Fantom from '@react-native/fantom';
 import nullthrows from 'nullthrows';
 import * as React from 'react';
@@ -498,5 +500,378 @@ describe('addListener on derived value nodes', () => {
         Fantom.runWorkLoop();
       });
     }
+  }
+});
+
+describe('Animated.parallel and Animated.stagger', () => {
+  let log: Array<string>;
+  let time: number;
+  let timers: ?Fantom.TimerMock;
+
+  beforeEach(() => {
+    log = [];
+    time = 0;
+    setAnimationTimeProvider(() => time);
+    timers = Fantom.installTimerMock();
+  });
+
+  afterEach(() => {
+    // The native driver reports stopped animations in a later task.
+    Fantom.runWorkLoop();
+    timers?.uninstall();
+    timers = null;
+    setAnimationTimeProvider(null);
+  });
+
+  // Advances the clocks of both drivers and the delays of a stagger.
+  function advance(ms: number) {
+    time += ms;
+    nullthrows(timers).advanceTimersByTime(ms);
+    Fantom.unstable_produceFramesForDuration(ms);
+    Fantom.runWorkLoop();
+  }
+
+  function logEnd(name: string): (result: {finished: boolean, ...}) => void {
+    return ({finished}) => {
+      log.push(`${name} ${finished ? 'finished' : 'stopped'}`);
+    };
+  }
+
+  for (const {name: driverName, useNativeDriver} of DRIVERS) {
+    describe(`on the ${driverName}`, () => {
+      function animate(
+        name: string,
+        value: Animated.Value = new Animated.Value(0),
+      ): Animated.CompositeAnimation {
+        return Animated.timing(value, {
+          toValue: 100,
+          duration: 100,
+          useNativeDriver,
+          onComplete: logEnd(name),
+        });
+      }
+
+      describe('stop', () => {
+        it('ends the children in order and then the group, each of them once', () => {
+          const group = Animated.parallel([
+            animate('a'),
+            animate('b'),
+            animate('c'),
+          ]);
+          Fantom.runTask(() => group.start(logEnd('group')));
+          advance(50);
+
+          Fantom.runTask(() => group.stop());
+          Fantom.runTask(() => group.stop());
+          advance(100);
+
+          expect(log).toEqual([
+            'a stopped',
+            'b stopped',
+            'c stopped',
+            'group stopped',
+          ]);
+        });
+
+        it('is done with one child before it stops the next one', () => {
+          const group = Animated.parallel(
+            ['a', 'b', 'c'].map(name => {
+              const animation = animate(name);
+              return {
+                ...animation,
+                stop() {
+                  log.push(`stop ${name}`);
+                  animation.stop();
+                  log.push(`done with ${name}`);
+                },
+              };
+            }),
+          );
+          Fantom.runTask(() => group.start(logEnd('group')));
+
+          Fantom.runTask(() => group.stop());
+
+          expect(log).toEqual([
+            'stop a',
+            'a stopped',
+            'done with a',
+            'stop b',
+            'b stopped',
+            'done with b',
+            'stop c',
+            'c stopped',
+            'group stopped',
+            'done with c',
+          ]);
+        });
+
+        it('stops 2,000 children', () => {
+          const onChildEnd = jest.fn();
+          const onGroupEnd = jest.fn();
+          const group = Animated.parallel(
+            Array.from({length: 2000}, () =>
+              Animated.timing(new Animated.Value(0), {
+                toValue: 100,
+                useNativeDriver,
+                onComplete: onChildEnd,
+              }),
+            ),
+          );
+          Fantom.runTask(() => group.start(onGroupEnd));
+
+          Fantom.runTask(() => group.stop());
+
+          expect(onChildEnd).toHaveBeenCalledTimes(2000);
+          expect(onGroupEnd.mock.calls).toEqual([[{finished: false}]]);
+        });
+
+        it('can be called again by the callbacks that it runs', () => {
+          const group: Animated.CompositeAnimation = Animated.parallel([
+            Animated.timing(new Animated.Value(0), {
+              toValue: 100,
+              duration: 100,
+              useNativeDriver,
+              onComplete: result => {
+                logEnd('a')(result);
+                group.stop();
+                log.push('stop() has returned');
+              },
+            }),
+            animate('b'),
+            animate('c'),
+          ]);
+          Fantom.runTask(() =>
+            group.start(result => {
+              logEnd('group')(result);
+              group.stop();
+            }),
+          );
+
+          Fantom.runTask(() => group.stop());
+
+          expect(log).toEqual([
+            'a stopped',
+            'b stopped',
+            'c stopped',
+            'stop() has returned',
+            'group stopped',
+          ]);
+        });
+
+        it('does not stop a group again that its callback restarts', () => {
+          const group = Animated.parallel([animate('a'), animate('b')]);
+          Fantom.runTask(() =>
+            group.start(result => {
+              logEnd('group')(result);
+              group.reset();
+              group.start(logEnd('restarted group'));
+            }),
+          );
+
+          Fantom.runTask(() => group.stop());
+          expect(log).toEqual(['a stopped', 'b stopped', 'group stopped']);
+
+          log = [];
+          advance(150);
+          // The native driver ends children of the same length in any order.
+          expect([...log].sort()).toEqual([
+            'a finished',
+            'b finished',
+            'restarted group finished',
+          ]);
+        });
+
+        it('can be followed by animations on the same values that stop as well', () => {
+          const values = ['a', 'b', 'c'].map(() => new Animated.Value(0));
+          const next = values.map((value, i) => animate(`next ${i}`, value));
+          const group = Animated.parallel(
+            values.map((value, i) => animate(`${i}`, value)),
+          );
+          Fantom.runTask(() =>
+            group.start(() => next.forEach(animation => animation.start())),
+          );
+          Fantom.runTask(() => group.stop());
+          expect(log).toEqual(['0 stopped', '1 stopped', '2 stopped']);
+          log = [];
+
+          Fantom.runTask(() => next.forEach(animation => animation.stop()));
+          advance(150);
+
+          expect(log).toEqual([
+            'next 0 stopped',
+            'next 1 stopped',
+            'next 2 stopped',
+          ]);
+        });
+
+        it('leaves the group usable when a callback throws', () => {
+          const value = new Animated.Value(0);
+          const group = Animated.parallel([
+            animate('a'),
+            animate('b', value),
+            animate('c'),
+          ]);
+          Fantom.runTask(() =>
+            group.start(() => {
+              throw new Error('thrown by the callback');
+            }),
+          );
+          Fantom.runTask(() => {
+            expect(() => group.stop()).toThrow('thrown by the callback');
+          });
+          log = [];
+
+          Fantom.runTask(() => {
+            group.reset();
+            group.start(logEnd('group'));
+          });
+          Fantom.runTask(() => value.stopAnimation());
+
+          expect(log).toEqual([
+            'b stopped',
+            'a stopped',
+            'c stopped',
+            'group stopped',
+          ]);
+        });
+
+        it('skips empty elements and children that have already ended', () => {
+          const value = new Animated.Value(0);
+          const group = Animated.parallel(
+            [null as $FlowFixMe, animate('a', value), animate('b')],
+            {stopTogether: false},
+          );
+          Fantom.runTask(() => group.start(logEnd('group')));
+
+          Fantom.runTask(() => value.stopAnimation());
+          expect(log).toEqual(['a stopped']);
+
+          Fantom.runTask(() => group.stop());
+          expect(log).toEqual(['a stopped', 'b stopped', 'group stopped']);
+        });
+
+        it('ends the running children of a stagger and starts no others', () => {
+          const group = Animated.stagger(40, [
+            animate('a'),
+            animate('b'),
+            animate('c'),
+          ]);
+          Fantom.runTask(() => group.start(logEnd('group')));
+          advance(40);
+
+          Fantom.runTask(() => group.stop());
+          advance(200);
+
+          expect(log).toEqual(['a stopped', 'b stopped', 'group stopped']);
+        });
+
+        it('ends everything that is nested in the group', () => {
+          const group = Animated.parallel([
+            Animated.parallel([animate('parallel 1'), animate('parallel 2')]),
+            Animated.sequence([
+              Animated.parallel([animate('sequence 1'), animate('sequence 2')]),
+              animate('rest of the sequence'),
+            ]),
+            Animated.loop(
+              Animated.parallel([animate('loop 1'), animate('loop 2')]),
+            ),
+            Animated.stagger(1000, [
+              animate('stagger 1'),
+              animate('stagger 2'),
+            ]),
+            Animated.delay(1000),
+            Animated.timing(new Animated.ValueXY(), {
+              toValue: {x: 1, y: 1},
+              useNativeDriver,
+              onComplete: logEnd('x or y'),
+            }),
+            Animated.timing(new Animated.Color('black'), {
+              toValue: {r: 255, g: 255, b: 255, a: 0},
+              useNativeDriver,
+              onComplete: logEnd('r, g, b or a'),
+            }),
+          ]);
+          Fantom.runTask(() => group.start(logEnd('group')));
+
+          Fantom.runTask(() => group.stop());
+          advance(2000);
+
+          expect(log).toEqual([
+            'parallel 1 stopped',
+            'parallel 2 stopped',
+            'sequence 1 stopped',
+            'sequence 2 stopped',
+            'loop 1 stopped',
+            'loop 2 stopped',
+            'stagger 1 stopped',
+            'x or y stopped',
+            'x or y stopped',
+            'r, g, b or a stopped',
+            'r, g, b or a stopped',
+            'r, g, b or a stopped',
+            'r, g, b or a stopped',
+            'group stopped',
+          ]);
+        });
+      });
+
+      describe('reset', () => {
+        it('ends a running group', () => {
+          const group = Animated.parallel([animate('a'), animate('b')]);
+          Fantom.runTask(() => group.start(logEnd('group')));
+
+          Fantom.runTask(() => group.reset());
+
+          expect(log).toEqual(['a stopped', 'b stopped', 'group stopped']);
+        });
+      });
+
+      describe('when the value of one child', () => {
+        for (const {name, change, lastEvent} of [
+          {
+            name: 'is stopped',
+            change: (value: Animated.Value) =>
+              value.stopAnimation(() => log.push('stopAnimation callback')),
+            lastEvent: 'stopAnimation callback',
+          },
+          {
+            name: 'is set',
+            change: (value: Animated.Value) => {
+              value.addListener(state => log.push(`b is ${state.value}`));
+              value.setValue(7);
+              value.removeAllListeners();
+            },
+            lastEvent: 'b is 7',
+          },
+          {
+            name: 'gets another animation',
+            change: (value: Animated.Value) =>
+              animate('other animation', value).start(),
+            lastEvent: 'other animation finished',
+          },
+        ]) {
+          it(`${name}, ends all others and then the group`, () => {
+            const value = new Animated.Value(0);
+            const group = Animated.parallel([
+              animate('a'),
+              animate('b', value),
+              animate('c'),
+            ]);
+            Fantom.runTask(() => group.start(logEnd('group')));
+
+            Fantom.runTask(() => change(value));
+            advance(150);
+
+            expect(log).toEqual([
+              'b stopped',
+              'a stopped',
+              'c stopped',
+              'group stopped',
+              lastEvent,
+            ]);
+          });
+        }
+      });
+    });
   }
 });
