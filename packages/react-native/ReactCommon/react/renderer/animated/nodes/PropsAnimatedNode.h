@@ -57,6 +57,8 @@ class PropsAnimatedNode final : public AnimatedNode {
   void update(bool forceFabricCommit);
 
  private:
+  friend class NativeAnimatedNodesManager;
+
   // Caller must hold propsMutex_.
   void collectPropsLocked();
 
@@ -66,6 +68,9 @@ class PropsAnimatedNode final : public AnimatedNode {
 
   Tag connectedViewTag_{animated::undefinedAnimatedNodeIdentifier};
   ShadowNodeFamily::Weak shadowNodeFamily_;
+
+  // `UIManagerAnimationBackend::getRegistryClearCount` at the last update.
+  uint32_t registryClearCount_{0};
 
   // Needed for PlatformColor resolver
   SurfaceId connectedRootTag_{animated::undefinedAnimatedNodeIdentifier};

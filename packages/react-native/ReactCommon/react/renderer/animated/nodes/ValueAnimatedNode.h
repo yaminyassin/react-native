@@ -15,6 +15,8 @@
 
 #include "AnimatedNode.h"
 
+#include <cmath>
+#include <limits>
 #include <vector>
 
 namespace facebook::react {
@@ -38,14 +40,27 @@ class ValueAnimatedNode : public AnimatedNode {
     return isColorValue_;
   }
 
+  // Whether an update can have an effect although no input changed: a platform
+  // color depends on the appearance, and NaN is sent to the listener each time.
+  bool needsUpdateWithSameInput() const noexcept
+  {
+    return isPlatformColorValue_ || std::isnan(value_);
+  }
+
+  // Called when the children are about to be updated with this node's value.
+  // Returns whether it differs from the value they were last updated with.
+  bool publishValue() noexcept;
+
  protected:
   bool isColorValue_{false};
+  bool isPlatformColorValue_{false};
 
  private:
   void onValueUpdate() noexcept;
 
   double value_{0.0};
   double offset_{0.0};
+  double publishedValue_{std::numeric_limits<double>::quiet_NaN()};
   ValueListenerCallback valueListener_{};
 };
 

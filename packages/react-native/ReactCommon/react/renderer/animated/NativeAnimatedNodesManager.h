@@ -225,6 +225,10 @@ class NativeAnimatedNodesManager : public std::enable_shared_from_this<NativeAni
 
   void stopAnimationsForNode(Tag nodeTag);
 
+  // Updates a node unless the result would be the same as last time. Returns
+  // whether its children have to be updated.
+  bool updateNodeIfNeeded(AnimatedNode &node, bool connectedToFinishedAnimation) noexcept;
+
   std::shared_ptr<EventEmitterListener> ensureEventEmitterListener() noexcept;
 
   void handleAnimatedEvent(Tag tag, const std::string &eventName, const EventPayload &payload) noexcept;
@@ -266,6 +270,24 @@ class NativeAnimatedNodesManager : public std::enable_shared_from_this<NativeAni
    */
   bool isEventAnimationInProgress_{false};
 
+  /*
+   * Whether the last call of `updateNodes` reached a view that did not change.
+   * The animation that reached it is still in progress.
+   */
+  bool hasSkippedView_{false};
+
+  /*
+   * Whether the last call of `updateNodes` reached a view whose animation has
+   * finished.
+   */
+  bool hasFinishedView_{false};
+
+  /*
+   * `UIManagerAnimationBackend::getRegistryClearCount` at the last call of
+   * `updateNodes`.
+   */
+  uint32_t registryClearCount_{0};
+
   // React context required to commit props onto Component View
   const DirectManipulationCallback directManipulationCallback_;
   const FabricCommitCallback fabricCommitCallback_;
@@ -286,7 +308,9 @@ class NativeAnimatedNodesManager : public std::enable_shared_from_this<NativeAni
   std::unordered_map<Tag, folly::dynamic> updateViewPropsDirect_{};
   std::unordered_map<Tag, std::pair<ShadowNodeFamily::Weak, folly::dynamic>> updateViewPropsForBackend_{};
   std::unordered_map<Tag, std::pair<ShadowNodeFamily::Weak, folly::dynamic>> updateViewPropsDirectForBackend_{};
-  std::unordered_set<Tag> shouldRequestAsyncFlush_{};
+  // Surfaces with updates that are not committed to the shadow tree yet. The
+  // shared backend commits all of them when an animation of a view finishes.
+  std::set<SurfaceId> uncommittedSurfaces_{};
   /*
    * Sometimes a view is not longer connected to a PropsAnimatedNode, but
    * NativeAnimated has previously changed the view's props via direct
