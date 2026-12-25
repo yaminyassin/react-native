@@ -41,7 +41,7 @@ function flatAnimatedNodes(
   nodes: Array<AnimatedNode> = [],
   depth: number = 0,
 ): Array<AnimatedNode> {
-  if (depth >= MAX_DEPTH) {
+  if (typeof value !== 'object' || value === null || depth >= MAX_DEPTH) {
     return nodes;
   }
   if (value instanceof AnimatedNode) {
