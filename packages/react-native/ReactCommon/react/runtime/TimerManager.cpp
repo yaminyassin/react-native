@@ -126,6 +126,10 @@ TimerHandle TimerManager::createRecurringTimer(
       std::forward_as_tuple(timerID),
       std::forward_as_tuple(
           std::move(callback), std::move(args), /* repeat */ true, source));
+  {
+    std::scoped_lock lock(waitingIntervalCallsMutex_);
+    waitingIntervalCalls_.try_emplace(timerID);
+  }
 
   platformTimerRegistry_->createRecurringTimer(timerID, delay);
 
@@ -149,6 +153,9 @@ void TimerManager::deleteTimer(
 
   platformTimerRegistry_->deleteTimer(timerHandle);
   timers_.erase(timerHandle);
+
+  std::scoped_lock lock(waitingIntervalCallsMutex_);
+  waitingIntervalCalls_.erase(timerHandle);
 }
 
 void TimerManager::deleteRecurringTimer(
@@ -166,10 +173,30 @@ void TimerManager::deleteRecurringTimer(
 
   platformTimerRegistry_->deleteTimer(timerHandle);
   timers_.erase(timerHandle);
+
+  std::scoped_lock lock(waitingIntervalCallsMutex_);
+  waitingIntervalCalls_.erase(timerHandle);
 }
 
 void TimerManager::callTimer(TimerHandle timerHandle) {
-  runtimeExecutor_([this, timerHandle](jsi::Runtime& runtime) {
+  // Set for the call of an interval, for as long as it waits for the JS thread.
+  std::shared_ptr<bool> waiting;
+  if (std::this_thread::get_id() != jsThreadId_) {
+    // Platforms re-arm intervals on their own. On another thread they do so
+    // also while the JS thread is busy, so without this check all the missed
+    // calls would run in a row once it is free.
+    std::scoped_lock lock(waitingIntervalCallsMutex_);
+    auto it = waitingIntervalCalls_.find(timerHandle);
+    if (it != waitingIntervalCalls_.end()) {
+      if (!it->second.expired()) {
+        return;
+      }
+      waiting = std::make_shared<bool>(true);
+      it->second = waiting;
+    }
+  }
+
+  auto call = [this, timerHandle](jsi::Runtime& runtime) {
     auto it = timers_.find(timerHandle);
     if (it != timers_.end()) {
       auto& timerCallback = it->second;
@@ -191,10 +218,24 @@ void TimerManager::callTimer(TimerHandle timerHandle) {
         timers_.erase(timerHandle);
       }
     }
-  });
+  };
+
+  if (waiting == nullptr) {
+    // Small enough for std::function to store it without an allocation.
+    runtimeExecutor_(std::move(call));
+    return;
+  }
+
+  runtimeExecutor_(
+      [call, waiting = std::move(waiting)](jsi::Runtime& runtime) mutable {
+        waiting.reset();
+        call(runtime);
+      });
 }
 
 void TimerManager::attachGlobals(jsi::Runtime& runtime) {
+  jsThreadId_ = std::this_thread::get_id();
+
   // Install host functions for timers.
   // TODO (T45786383): Add missing timer functions from JSTimers
   runtime.global().setProperty(
