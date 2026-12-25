@@ -14,8 +14,11 @@ import type {AnimatedStyleAllowlist} from '../../../Libraries/Animated/nodes/Ani
 
 import {AnimatedEvent} from '../../../Libraries/Animated/AnimatedEvent';
 import AnimatedNode from '../../../Libraries/Animated/nodes/AnimatedNode';
-import {isPlainObject} from '../../../Libraries/Animated/nodes/AnimatedObject';
+import AnimatedObject, {
+  isPlainObject,
+} from '../../../Libraries/Animated/nodes/AnimatedObject';
 import flattenStyle from '../../../Libraries/StyleSheet/flattenStyle';
+import * as ReactNativeFeatureFlags from '../featureflags/ReactNativeFeatureFlags';
 import nullthrows from 'nullthrows';
 import {useInsertionEffect, useMemo, useRef} from 'react';
 
@@ -48,7 +51,10 @@ type $ReadOnlyCompositeKeyComponent =
   | Readonly<{[key: string]: $ReadOnlyCompositeKeyComponent}>;
 
 type AnimatedPropsMemoHook = (
-  v0: (prevNode: ?AnimatedProps) => AnimatedProps,
+  v0: (
+    props: Readonly<{[key: string]: unknown}>,
+    prevNode: ?AnimatedProps,
+  ) => AnimatedProps,
   props: Readonly<{[key: string]: unknown}>,
 ) => AnimatedProps;
 
@@ -56,12 +62,21 @@ type AnimatedPropsMemoHook = (
  * Creates a hook that returns an `AnimatedProps` object that is memoized based
  * on the subset of `props` that are instances of `AnimatedNode` or
  * `AnimatedEvent`.
+ *
+ * The native view of a component can be replaced without a call of its `ref`,
+ * for example in a list that gets an `onRefresh`. Only a new instance attaches
+ * the events and animated values to the new view. `isRefNativeView` excludes
+ * that, so arrays and objects without animated nodes do not need a new one.
  */
 export function createAnimatedPropsMemoHook(
   allowlist: ?AnimatedPropsAllowlist,
+  isRefNativeView: boolean,
 ): AnimatedPropsMemoHook {
   return function useAnimatedPropsMemo(
-    create: (prevNode: ?AnimatedProps) => AnimatedProps,
+    create: (
+      props: Readonly<{[key: string]: unknown}>,
+      prevNode: ?AnimatedProps,
+    ) => AnimatedProps,
     props: Readonly<{[key: string]: unknown}>,
   ): AnimatedProps {
     const compositeKey = useMemo(
@@ -80,10 +95,23 @@ export function createAnimatedPropsMemoHook(
         ? prev
         : {
             compositeKey,
-            node: create(prev?.node),
+            node:
+              prev != null &&
+              isRefNativeView &&
+              allowlist == null &&
+              areOnlyStaticObjectsChanged(
+                prev.node,
+                prev.compositeKey,
+                compositeKey,
+              )
+                ? prev.node
+                : create(props, prev?.node),
           };
 
     useInsertionEffect(() => {
+      if (next.compositeKey != null && prevRef.current?.node === next.node) {
+        next.node.__updateStaticObjects(next.compositeKey);
+      }
       prevRef.current = next;
     }, [next]);
 
@@ -100,6 +128,7 @@ export function createAnimatedPropsMemoHook(
  *   but all other objects and arrays are included (not searched). We do not
  *   search objects and arrays without an allowlist in case they are very large
  *   data structures. We safely traverse `style` becuase it is bounded.
+ *   `areOnlyStaticObjectsChanged` searches the ones that changed.
  *
  * Any `AnimatedEvent` instances at the first depth are always included.
  *
@@ -301,6 +330,57 @@ export function areCompositeKeysEqual(
     }
   }
   return true;
+}
+
+/**
+ * Compares composite keys that were created without an allowlist. Returns true
+ * if they only differ in arrays and objects that contain no `AnimatedNode`
+ * instances. When written inline, these are new in every render, and so is
+ * `children` with more than one child, but they do not need a new
+ * `AnimatedProps` instance.
+ */
+function areOnlyStaticObjectsChanged(
+  prevNode: AnimatedProps,
+  prev: $ReadOnlyCompositeKey | null,
+  next: $ReadOnlyCompositeKey | null,
+): boolean {
+  if (prev === null || next === null) {
+    return false;
+  }
+  if (!prevNode.__isRefMountedNativeView()) {
+    return false;
+  }
+  if (
+    prevNode.__isNative &&
+    //eslint-disable-next-line
+    !ReactNativeFeatureFlags.useSharedAnimatedBackend()
+  ) {
+    // Without the shared backend, a view that stays connected to its native node
+    // ignores a static value that replaces the animated one later.
+    return false;
+  }
+  const keys = Object.keys(next);
+  if (keys.length !== Object.keys(prev).length) {
+    return false;
+  }
+  const changedKeys = keys.filter(key =>
+    key === 'style'
+      ? !areCompositeKeyComponentsEqual(
+          // $FlowFixMe[incompatible-type]
+          prev[key] as $ReadOnlyCompositeKeyComponent,
+          // $FlowFixMe[incompatible-type]
+          next[key] as $ReadOnlyCompositeKeyComponent,
+        )
+      : prev[key] !== next[key],
+  );
+  return (
+    changedKeys.every(
+      key =>
+        prevNode.__isStaticObject(key) && !(next[key] instanceof AnimatedEvent),
+    ) &&
+    // Search last, because creating a new `AnimatedProps` searches them, too.
+    changedKeys.every(key => AnimatedObject.from(next[key]) == null)
+  );
 }
 
 function areCompositeKeyComponentsEqual(

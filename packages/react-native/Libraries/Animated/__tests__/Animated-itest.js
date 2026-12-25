@@ -17,7 +17,7 @@ import * as ReactNativeFeatureFlags from '../../../src/private/featureflags/Reac
 import * as Fantom from '@react-native/fantom';
 import nullthrows from 'nullthrows';
 import * as React from 'react';
-import {createRef} from 'react';
+import {Activity, Fragment, StrictMode, createRef} from 'react';
 import {Animated, Easing, View, useAnimatedValue} from 'react-native';
 
 // Deferred start outputs the initial value on the first animation frame and
@@ -492,6 +492,147 @@ test('animated opacity', () => {
   expect(root.getRenderedOutput({props: ['opacity']}).toJSX()).toEqual(
     <rn-view opacity="0" />,
   );
+});
+
+describe('a view with several children', () => {
+  // JSX creates a new `children` array in every render.
+  function createRenderer(
+    Wrapper: React.ComponentType<{children: React.Node}>,
+  ) {
+    const root = Fantom.createRoot();
+    const viewRef = createRef<HostInstance>();
+    return {
+      root,
+      viewRef,
+      render(opacity: Animated.Value | number, childWidth: number) {
+        Fantom.runTask(() => {
+          root.render(
+            <Wrapper>
+              <Animated.View ref={viewRef} style={{opacity}}>
+                <View collapsable={false} style={{width: childWidth}} />
+                <View collapsable={false} style={{width: childWidth}} />
+              </Animated.View>
+            </Wrapper>,
+          );
+        });
+      },
+    };
+  }
+
+  for (const [name, Wrapper] of [
+    ['', Fragment],
+    [' in strict mode', StrictMode],
+  ]) {
+    test(`keeps animating when it renders again${name}`, () => {
+      const {root, viewRef, render} = createRenderer(Wrapper);
+      const opacity = new Animated.Value(0);
+      render(opacity, 0);
+      const viewElement = nullthrows(viewRef.current);
+      const getOpacity = () =>
+        Fantom.unstable_getDirectManipulationProps(viewElement).opacity;
+
+      Fantom.runTask(() => {
+        Animated.timing(opacity, {
+          toValue: 0.8,
+          duration: 1000,
+          easing: Easing.linear,
+          useNativeDriver: true,
+        }).start();
+      });
+
+      Fantom.unstable_produceFramesForDuration(250 + DEFERRED_START_MS);
+      expect(getOpacity()).toBeCloseTo(0.2, 1);
+      render(opacity, 1);
+      Fantom.unstable_produceFramesForDuration(250);
+      expect(getOpacity()).toBeCloseTo(0.4, 1);
+      render(opacity, 2);
+      render(opacity, 3);
+      Fantom.unstable_produceFramesForDuration(250);
+      expect(getOpacity()).toBeCloseTo(0.6, 1);
+      Fantom.unstable_produceFramesForDuration(250);
+      Fantom.runWorkLoop();
+      render(opacity, 4);
+
+      expect(
+        root.getRenderedOutput({props: ['opacity', 'width']}).toJSX(),
+      ).toEqual(
+        <rn-view opacity="0.8">
+          <rn-view key={0} width="4" />
+          <rn-view key={1} width="4" />
+        </rn-view>,
+      );
+    });
+  }
+
+  test('shows a static value that replaces the animated one', () => {
+    const {root, render} = createRenderer(Fragment);
+    const opacity = new Animated.Value(0);
+    render(opacity, 0);
+    Fantom.runTask(() => {
+      Animated.timing(opacity, {
+        toValue: 0.8,
+        duration: 100,
+        useNativeDriver: true,
+      }).start();
+    });
+    Fantom.unstable_produceFramesForDuration(200);
+    Fantom.runWorkLoop();
+    render(opacity, 1);
+
+    render(0.5, 2);
+    Fantom.runWorkLoop();
+    expect(root.getRenderedOutput({props: ['opacity']}).toJSX()).toEqual(
+      <rn-view opacity="0.5">
+        <rn-view key={0} />
+        <rn-view key={1} />
+      </rn-view>,
+    );
+  });
+
+  test('keeps animating while it is hidden and shown again', () => {
+    let mode: 'hidden' | 'visible' = 'visible';
+    const {root, viewRef, render} = createRenderer(({children}) => (
+      <Activity mode={mode}>{children}</Activity>
+    ));
+    const opacity = new Animated.Value(0);
+    render(opacity, 0);
+    const viewElement = nullthrows(viewRef.current);
+
+    Fantom.runTask(() => {
+      Animated.timing(opacity, {
+        toValue: 0.8,
+        duration: 1000,
+        easing: Easing.linear,
+        useNativeDriver: true,
+      }).start();
+    });
+    Fantom.unstable_produceFramesForDuration(250 + DEFERRED_START_MS);
+
+    mode = 'hidden';
+    render(opacity, 1);
+    Fantom.unstable_produceFramesForDuration(250);
+    render(opacity, 2);
+    Fantom.unstable_produceFramesForDuration(250);
+
+    mode = 'visible';
+    render(opacity, 3);
+    expect(viewRef.current).toBe(viewElement);
+    expect(
+      Fantom.unstable_getDirectManipulationProps(viewElement).opacity,
+    ).toBeCloseTo(0.6, 1);
+
+    Fantom.unstable_produceFramesForDuration(250);
+    Fantom.runWorkLoop();
+    render(opacity, 4);
+    expect(
+      root.getRenderedOutput({props: ['opacity', 'width']}).toJSX(),
+    ).toEqual(
+      <rn-view opacity="0.8">
+        <rn-view key={0} width="4" />
+        <rn-view key={1} width="4" />
+      </rn-view>,
+    );
+  });
 });
 
 test('moving box by 50 points with offset 10', () => {

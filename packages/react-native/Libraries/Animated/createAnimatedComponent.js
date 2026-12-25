@@ -108,14 +108,32 @@ export default function createAnimatedComponent<
   return unstable_createAnimatedComponentWithAllowlist(Component, null);
 }
 
+/**
+ * For components that pass their `ref` to the native view that they render, so
+ * that React calls it again when that view is replaced. These keep their nodes
+ * when only arrays and objects without animated values change. `Image` is not
+ * one of them, because an app can wrap it, see `ImageInjection`.
+ */
+export function createAnimatedNativeViewComponent<
+  TInstance extends Exclude<React.ElementType, string>,
+>(
+  Component: TInstance,
+): AnimatedComponentType<
+  Readonly<ComponentProps<TInstance>>,
+  React.ElementRef<TInstance>,
+> {
+  return unstable_createAnimatedComponentWithAllowlist(Component, null, true);
+}
+
 export function unstable_createAnimatedComponentWithAllowlist<
   TProps extends {...},
   TInstance extends React.ComponentType<TProps>,
 >(
   Component: TInstance,
   allowlist: ?AnimatedPropsAllowlist,
+  isRefNativeView: boolean = false,
 ): AnimatedComponentType<TProps, React.ElementRef<TInstance>> {
-  const useAnimatedProps = createAnimatedPropsHook(allowlist);
+  const useAnimatedProps = createAnimatedPropsHook(allowlist, isRefNativeView);
 
   const AnimatedComponent: AnimatedComponentType<
     TProps,

@@ -11,9 +11,9 @@
 import type {AnimatedComponentType} from '../createAnimatedComponent';
 
 import Text, {type TextProps} from '../../Text/Text';
-import createAnimatedComponent from '../createAnimatedComponent';
+import {createAnimatedNativeViewComponent} from '../createAnimatedComponent';
 import * as React from 'react';
 
-export default createAnimatedComponent<$FlowFixMe>(
+export default createAnimatedNativeViewComponent<$FlowFixMe>(
   Text as $FlowFixMe,
 ) as AnimatedComponentType<TextProps, React.ElementRef<typeof Text>>;
