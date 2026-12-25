@@ -23,7 +23,7 @@ import {
   getNativeElementReference,
 } from './internals/NodeInternals';
 import {getElementSibling} from './internals/Traversal';
-import ReadOnlyNode, {getChildNodes} from './ReadOnlyNode';
+import ReadOnlyNode, {getChildNodes, getRelatedNode} from './ReadOnlyNode';
 import NativeDOM from './specs/NativeDOM';
 
 const ReadOnlyNodeBase: typeof ReadOnlyNode =
@@ -90,6 +90,11 @@ class ReadOnlyElement extends ReadOnlyNodeBase {
 
   // $FlowFixMe[unsafe-getters-setters]
   get firstElementChild(): ReadOnlyElement | null {
+    const firstChild = getRelatedNode(this, 'firstChild');
+    if (firstChild === null || firstChild instanceof ReadOnlyElement) {
+      return firstChild;
+    }
+
     const childElements = getChildElements(this);
 
     if (childElements.length === 0) {
@@ -108,6 +113,11 @@ class ReadOnlyElement extends ReadOnlyNodeBase {
 
   // $FlowFixMe[unsafe-getters-setters]
   get lastElementChild(): ReadOnlyElement | null {
+    const lastChild = getRelatedNode(this, 'lastChild');
+    if (lastChild === null || lastChild instanceof ReadOnlyElement) {
+      return lastChild;
+    }
+
     const childElements = getChildElements(this);
 
     if (childElements.length === 0) {

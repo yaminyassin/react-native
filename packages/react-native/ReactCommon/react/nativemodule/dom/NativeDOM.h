@@ -43,6 +43,8 @@ class NativeDOM : public NativeDOMCxxSpec<NativeDOM> {
 
   jsi::Value getParentNode(jsi::Runtime &rt, jsi::Value nativeNodeReference);
 
+  jsi::Value getRelatedNode(jsi::Runtime &rt, jsi::Value nativeNodeReference, const std::string &relation);
+
   bool isConnected(jsi::Runtime &rt, jsi::Value nativeNodeReference);
 
 #pragma mark - Methods from the `Element` interface (for `ReactNativeElement`).
