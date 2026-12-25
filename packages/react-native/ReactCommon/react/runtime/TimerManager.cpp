@@ -99,7 +99,11 @@ TimerHandle TimerManager::createTimer(
           /* repeat */ false,
           source));
 
-  platformTimerRegistry_->createTimer(timerID, delay);
+  if (source == TimerSource::RequestAnimationFrame) {
+    platformTimerRegistry_->createAnimationFrameTimer(timerID);
+  } else {
+    platformTimerRegistry_->createTimer(timerID, delay);
+  }
 
   return timerID;
 }
@@ -358,8 +362,10 @@ void TimerManager::attachGlobals(jsi::Runtime& runtime) {
                 });
 
             // The current implementation of requestAnimationFrame is the same
-            // as setTimeout(0). This isn't exactly how requestAnimationFrame
-            // is supposed to work on web, and may change in the future.
+            // as setTimeout(0), unless the platform overrides
+            // createAnimationFrameTimer. This isn't exactly how
+            // requestAnimationFrame is supposed to work on web, and may change
+            // in the future.
             return createTimer(
                 std::move(callback),
                 std::vector<jsi::Value>(),

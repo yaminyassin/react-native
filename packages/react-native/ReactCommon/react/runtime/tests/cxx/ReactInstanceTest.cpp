@@ -32,6 +32,11 @@ class MockTimerRegistry : public PlatformTimerRegistry {
   MOCK_METHOD(void, deleteTimer, (uint32_t), (override));
 };
 
+class MockAnimationFrameTimerRegistry : public MockTimerRegistry {
+ public:
+  MOCK_METHOD(void, createAnimationFrameTimer, (uint32_t), (override));
+};
+
 class MockMessageQueueThread : public MessageQueueThread {
  public:
   void runOnQueue(std::function<void()>&& func) override {
@@ -604,6 +609,19 @@ function getResult() {
   timerManager_->callTimer(timerID);
   step();
   EXPECT_EQ(getResult.call(*runtime_).getNumber(), 123456);
+}
+
+TEST_F(ReactInstanceTest, testRequestAnimationFrameWithPlatformFrames) {
+  auto registry = std::make_unique<MockAnimationFrameTimerRegistry>();
+  EXPECT_CALL(*registry, createAnimationFrameTimer(_)).Times(1);
+  EXPECT_CALL(*registry, createTimer(_, 0)).Times(1);
+  TimerManager timerManager(std::move(registry));
+  timerManager.attachGlobals(*runtime_);
+
+  eval(R"xyz123(
+requestAnimationFrame(() => {});
+setTimeout(() => {}, 0);
+  )xyz123");
 }
 
 TEST_F(ReactInstanceTest, testRequestAnimationFrameWithInvalidArgs) {

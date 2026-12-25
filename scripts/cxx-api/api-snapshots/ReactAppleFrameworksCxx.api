@@ -293,6 +293,7 @@ category UIView(React) {
 class ObjCTimerRegistry : public facebook::react::PlatformTimerRegistry {
   public ObjCTimerRegistry();
   public RCTTiming* _Null_unspecified timing;
+  public virtual void createAnimationFrameTimer(uint32_t timerID) override;
   public virtual void createRecurringTimer(uint32_t timerID, double delayMS) override;
   public virtual void createTimer(uint32_t timerID, double delayMS) override;
   public virtual void deleteTimer(uint32_t timerID) override;
@@ -1950,6 +1951,7 @@ interface RCTThirdPartyComponentsProvider : public NSObject {
 
 interface RCTTiming : public NSObject <RCTInvalidating, RCTFrameUpdateObserver, RCTInitializing> {
   public virtual instancetype initWithDelegate:(id<RCTTimingDelegate> delegate);
+  public virtual void createTimerForAnimationFrame:(NSNumber* callbackID);
   public virtual void createTimerForNextFrame:duration:jsSchedulingTime:repeats:(NSNumber* callbackID, NSTimeInterval jsDuration, _Nullable NSDate* jsSchedulingTime, BOOL repeats);
   public virtual void deleteTimer:(double timerID);
 }
@@ -5404,6 +5406,7 @@ class facebook::react::PlatformRunLoopObserver : public facebook::react::RunLoop
 }
 
 class facebook::react::PlatformTimerRegistry {
+  public virtual void createAnimationFrameTimer(uint32_t timerID);
   public virtual void createRecurringTimer(uint32_t timerID, double delayMS) = 0;
   public virtual void createTimer(uint32_t timerID, double delayMS) = 0;
   public virtual void deleteTimer(uint32_t timerID) = 0;
