@@ -5,7 +5,11 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+#include <atomic>
 #include <memory>
+#include <thread>
+#include <utility>
+#include <vector>
 
 #include <gtest/gtest.h>
 #include <hermes/hermes.h>
@@ -170,6 +174,77 @@ class PropsMultiLookup : public Props {
 
   const float floatValue{17.5};
   const float derivedFloatValue{40};
+};
+
+class PropsCountingConstructions : public Props {
+ public:
+  PropsCountingConstructions() = default;
+  PropsCountingConstructions(
+      const PropsParserContext& context,
+      const PropsCountingConstructions& sourceProps,
+      const RawProps& rawProps)
+      : intValue(convertRawProp(
+            context,
+            rawProps,
+            "intValue",
+            sourceProps.intValue,
+            17)) {
+    constructionCount++;
+  }
+
+  const int intValue{17};
+
+  static inline std::atomic<int> constructionCount{0};
+};
+
+class PropsParsingOtherProps : public Props {
+ public:
+  PropsParsingOtherProps() = default;
+  PropsParsingOtherProps(
+      const PropsParserContext& context,
+      const PropsParsingOtherProps& sourceProps,
+      const RawProps& rawProps)
+      : intValue(convertRawProp(
+            context,
+            rawProps,
+            "intValue",
+            sourceProps.intValue,
+            17)) {
+    auto otherRawProps = RawProps(folly::dynamic::object("floatValue", 1.5));
+    otherRawProps.parse(*otherParser);
+    otherFloatValue = PropsMultiLookup(context, {}, otherRawProps).floatValue;
+  }
+
+  const int intValue{17};
+  float otherFloatValue{0};
+
+  static inline const RawPropsParser* otherParser{nullptr};
+};
+
+class PropsReadingKeyUnlessEmpty : public Props {
+ public:
+  PropsReadingKeyUnlessEmpty() = default;
+  PropsReadingKeyUnlessEmpty(
+      const PropsParserContext& context,
+      const PropsReadingKeyUnlessEmpty& sourceProps,
+      const RawProps& rawProps)
+      : intValue(convertRawProp(
+            context,
+            rawProps,
+            "intValue",
+            sourceProps.intValue,
+            17)),
+        otherIntValue(
+            rawProps.isEmpty() ? sourceProps.otherIntValue
+                               : convertRawProp(
+                                     context,
+                                     rawProps,
+                                     "otherIntValue",
+                                     sourceProps.otherIntValue,
+                                     17)) {}
+
+  const int intValue{17};
+  const int otherIntValue{17};
 };
 
 TEST(RawPropsTest, handleProps) {
@@ -381,6 +456,130 @@ TEST(RawPropsTest, handlePropsMultiLookup) {
 
   EXPECT_NEAR(props->floatValue, 10.0, 0.00001);
   EXPECT_NEAR(props->derivedFloatValue, 20.0, 0.00001);
+}
+
+TEST(RawPropsTest, parserReadsKeysOnceOnFirstParse) {
+  PropsCountingConstructions::constructionCount = 0;
+  auto parser = RawPropsParser();
+  parser.prepare<PropsCountingConstructions>();
+  EXPECT_EQ(PropsCountingConstructions::constructionCount, 0);
+
+  for (int i = 0; i < 3; i++) {
+    auto raw = RawProps(folly::dynamic::object("intValue", i));
+    raw.parse(parser);
+    EXPECT_EQ((int)*raw.at("intValue"), i);
+    EXPECT_EQ(PropsCountingConstructions::constructionCount, 1);
+  }
+}
+
+TEST(RawPropsTest, parserKeysDoNotDependOnFirstProps) {
+  const folly::dynamic allProps =
+      folly::dynamic::object("intValue", 42)("otherIntValue", 43);
+
+  for (const auto& firstProps : {folly::dynamic(nullptr), allProps}) {
+    auto parser = RawPropsParser();
+    parser.prepare<PropsReadingKeyUnlessEmpty>();
+    RawProps(firstProps).parse(parser);
+
+    auto raw = RawProps(allProps);
+    raw.parse(parser);
+    ASSERT_NE(raw.at("intValue"), nullptr);
+    EXPECT_EQ((int)*raw.at("intValue"), 42);
+    // The parser reads the keys from empty props, so it never learns this one.
+    EXPECT_EQ(raw.at("otherIntValue"), nullptr);
+  }
+}
+
+TEST(RawPropsTest, parserReadsKeysOnceWhenThreadsParseAtTheSameTime) {
+  constexpr int kThreads = 8;
+  constexpr int kParsers = 200;
+  ContextContainer contextContainer{};
+  PropsParserContext parserContext{-1, contextContainer};
+  PropsCountingConstructions::constructionCount = 0;
+
+  std::vector<RawPropsParser> parsers(kParsers);
+  for (auto& parser : parsers) {
+    parser.prepare<PropsCountingConstructions>();
+  }
+
+  std::vector<std::atomic<int>> arrivals(kParsers);
+  std::vector<std::thread> threads;
+  for (int i = 0; i < kThreads; i++) {
+    threads.emplace_back([&, i] {
+      for (int j = 0; j < kParsers; j++) {
+        auto raw = RawProps(folly::dynamic::object("intValue", i));
+        // Wait for the other threads, so that they race for the first parse.
+        arrivals[j]++;
+        while (arrivals[j] < kThreads) {
+          std::this_thread::yield();
+        }
+        raw.parse(parsers[j]);
+        auto props = PropsCountingConstructions(parserContext, {}, raw);
+        EXPECT_EQ(props.intValue, i);
+      }
+    });
+  }
+  for (auto& thread : threads) {
+    thread.join();
+  }
+
+  // One for each parser, and one for each time a thread parsed above.
+  EXPECT_EQ(
+      PropsCountingConstructions::constructionCount,
+      kParsers + kParsers * kThreads);
+}
+
+TEST(RawPropsTest, propsConstructorCanParseOtherProps) {
+  ContextContainer contextContainer{};
+  PropsParserContext parserContext{-1, contextContainer};
+
+  auto otherParser = RawPropsParser();
+  otherParser.prepare<PropsMultiLookup>();
+  PropsParsingOtherProps::otherParser = &otherParser;
+
+  auto parser = RawPropsParser();
+  parser.prepare<PropsParsingOtherProps>();
+  auto raw = RawProps(folly::dynamic::object("intValue", 42));
+  raw.parse(parser);
+
+  auto props = PropsParsingOtherProps(parserContext, {}, raw);
+  EXPECT_EQ(props.intValue, 42);
+  EXPECT_EQ(props.otherFloatValue, 1.5);
+}
+
+TEST(RawPropsTest, parserCanBeMovedAndCopied) {
+  auto expectParsesInt = [](const RawPropsParser& parser) {
+    auto raw = RawProps(folly::dynamic::object("intValue", 42));
+    raw.parse(parser);
+    ASSERT_NE(raw.at("intValue"), nullptr);
+    EXPECT_EQ((int)*raw.at("intValue"), 42);
+  };
+
+  auto parser = RawPropsParser();
+  parser.prepare<PropsSingleInt>();
+  auto movedBeforeParse = std::move(parser);
+  auto copiedBeforeParse = movedBeforeParse;
+  expectParsesInt(movedBeforeParse);
+  expectParsesInt(copiedBeforeParse);
+
+  auto copiedAfterParse = copiedBeforeParse;
+  auto movedAfterParse = std::move(movedBeforeParse);
+  expectParsesInt(copiedAfterParse);
+  expectParsesInt(movedAfterParse);
+}
+
+TEST(RawPropsTest, parserKeepsPropsTypeItWasPreparedForFirst) {
+  auto parser = RawPropsParser();
+  parser.prepare<PropsSingleInt>();
+  parser.prepare<PropsSingleFloat>();
+
+  auto raw =
+      RawProps(folly::dynamic::object("intValue", 42)("floatValue", 1.5));
+  raw.parse(parser);
+
+  ASSERT_NE(raw.at("intValue"), nullptr);
+  EXPECT_EQ((int)*raw.at("intValue"), 42);
+  EXPECT_EQ(raw.at("floatValue"), nullptr);
 }
 
 TEST(RawPropsTest, copyDynamicRawProps) {
