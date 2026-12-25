@@ -26,6 +26,7 @@
 #include <vector>
 
 using facebook::react::AttributedString;
+using facebook::react::colorFromRGBA;
 using facebook::react::EllipsizeMode;
 using facebook::react::Float;
 using facebook::react::LayoutConstraints;
@@ -33,6 +34,7 @@ using facebook::react::LinesMeasurements;
 using facebook::react::ParagraphAttributes;
 using facebook::react::ReactNativeFeatureFlags;
 using facebook::react::ReactNativeFeatureFlagsDefaults;
+using facebook::react::TextDecorationLineType;
 using facebook::react::TextLayoutContext;
 using facebook::react::TextMeasurement;
 
@@ -124,6 +126,74 @@ static std::vector<NamedParagraphAttributes> ParagraphSettings()
   return {{"no line limit", ParagraphAttributes{}}, {"two lines", twoLines}, {"shrink to one line", shrinkToOneLine}};
 }
 
+static std::string Repeat(const std::string &string, int count)
+{
+  std::string repeated;
+  for (int i = 0; i < count; i++) {
+    repeated += string;
+  }
+  return repeated;
+}
+
+/*
+ * Texts with many more lines than LineLimits() allows. The end of some of them changes the lines that are visible: a
+ * taller font or line height moves them, and an underline is drawn over the ellipsis.
+ *
+ * TextKit also handles some short texts in another way. It breaks a line before ".5" only if the text has at most 512
+ * characters. It leaves out the ellipsis if the visible lines have as many glyphs as the text has characters. And if a
+ * line has no space for the ellipsis, its background reaches further when many glyphs are hidden.
+ */
+static std::vector<NamedText> LongTexts()
+{
+  const std::string words = Repeat("The quick brown fox jumps over the lazy dog. ", 30);
+  AttributedString::Fragment underlined = Fragment(words, 14);
+  underlined.textAttributes.textDecorationLineType = TextDecorationLineType::Underline;
+  AttributedString::Fragment huge = Fragment(Repeat("WAVE ", 8), 150);
+  AttributedString::Fragment large = Fragment(Repeat("WAVE ", 72), 120);
+  huge.textAttributes.backgroundColor = large.textAttributes.backgroundColor = colorFromRGBA(255, 255, 0, 255);
+  return {
+      {"one paragraph", Text({Fragment(words, 14)})},
+      {"a shorter paragraph", Text({Fragment(Repeat("The quick brown fox jumps over the lazy dog. ", 10), 14)})},
+      {"paragraphs",
+       Text({Fragment(Repeat("One line.\nA paragraph that wraps around in each of these tests.\n\n", 20), 14)})},
+      {"one word", Text({Fragment(Repeat("a", 1400), 14)})},
+      {"spaces before decimal points", Text({Fragment(Repeat("The odds are .5, .25 or .125 today. ", 30), 14)})},
+      {"more glyphs than characters", Text({Fragment(Repeat("ĳĳĳ ", 126), 14)})},
+      {"line height", Text({Fragment(words, 14, "", 26)})},
+      {"font family", Text({Fragment(words, 15, "Georgia")})},
+      {"title", Text({Fragment("A title\n", 24, "", 32), Fragment(words, 14, "", 20)})},
+      {"larger font at the end", Text({Fragment(words, 14), Fragment("large", 24)})},
+      {"larger line height at the end", Text({Fragment(words, 14, "", 20), Fragment("tall", 14, "", 40)})},
+      {"underline at the end", Text({Fragment(words, 14), underlined})},
+      {"no space for the ellipsis", Text({huge, large})},
+      {"emoji at the start", Text({Fragment("😀👨‍👩‍👧‍👦🏳️‍🌈 " + words, 14)})},
+      {"emoji at the end", Text({Fragment(words + "😀", 14)})},
+      {"CJK at the end", Text({Fragment(words + "日本語", 14)})},
+      {"Arabic at the end", Text({Fragment(words + "مرحبا بالعالم", 14)})},
+      {"Arabic", Text({Fragment(Repeat("مرحبا بالعالم، هذا نص عربي. ", 50), 14)})},
+  };
+}
+
+static ParagraphAttributes LineLimit(int maximumNumberOfLines, EllipsizeMode ellipsizeMode = EllipsizeMode::Tail)
+{
+  ParagraphAttributes paragraphAttributes;
+  paragraphAttributes.maximumNumberOfLines = maximumNumberOfLines;
+  paragraphAttributes.ellipsizeMode = ellipsizeMode;
+  return paragraphAttributes;
+}
+
+static std::vector<NamedParagraphAttributes> LineLimits()
+{
+  return {
+      {"one line", LineLimit(1)},
+      {"three lines", LineLimit(3)},
+      {"eight lines", LineLimit(8)},
+      {"two lines, head", LineLimit(2, EllipsizeMode::Head)},
+      {"two lines, middle", LineLimit(2, EllipsizeMode::Middle)},
+      {"two lines, clip", LineLimit(2, EllipsizeMode::Clip)},
+  };
+}
+
 static CGFloat MaximumFontSize(NSAttributedString *attributedString)
 {
   __block CGFloat maximumFontSize = 0.0;
@@ -136,9 +206,25 @@ static CGFloat MaximumFontSize(NSAttributedString *attributedString)
   return maximumFontSize;
 }
 
+static NSLineBreakMode LineBreakMode(const ParagraphAttributes &paragraphAttributes)
+{
+  if (paragraphAttributes.maximumNumberOfLines == 0) {
+    return NSLineBreakByClipping;
+  }
+  switch (paragraphAttributes.ellipsizeMode) {
+    case EllipsizeMode::Clip:
+      return NSLineBreakByClipping;
+    case EllipsizeMode::Head:
+      return NSLineBreakByTruncatingHead;
+    case EllipsizeMode::Tail:
+      return NSLineBreakByTruncatingTail;
+    case EllipsizeMode::Middle:
+      return NSLineBreakByTruncatingMiddle;
+  }
+}
+
 /*
- * A plain NSTextStorage with a layout manager, set up the way RCTTextLayoutManager sets up its text storage. Every
- * paragraph setting in these tests that limits the lines truncates the tail.
+ * A plain NSTextStorage with a layout manager, set up the way RCTTextLayoutManager sets up its text storage.
  */
 static NSTextStorage *ReferenceTextStorage(
     const AttributedString &attributedString,
@@ -147,8 +233,7 @@ static NSTextStorage *ReferenceTextStorage(
 {
   NSTextContainer *textContainer = [[NSTextContainer alloc] initWithSize:size];
   textContainer.lineFragmentPadding = 0.0;
-  textContainer.lineBreakMode =
-      paragraphAttributes.maximumNumberOfLines > 0 ? NSLineBreakByTruncatingTail : NSLineBreakByClipping;
+  textContainer.lineBreakMode = LineBreakMode(paragraphAttributes);
   textContainer.maximumNumberOfLines = paragraphAttributes.maximumNumberOfLines;
 
   NSLayoutManager *layoutManager = [NSLayoutManager new];
@@ -245,6 +330,14 @@ static NSData *Pixels(CGSize size, void (^draw)(void))
   return CFBridgingRelease(CGDataProviderCopyData(CGImageGetDataProvider(image.CGImage)));
 }
 
+static void Draw(NSTextStorage *textStorage, CGPoint origin)
+{
+  NSLayoutManager *layoutManager = textStorage.layoutManagers.firstObject;
+  NSRange glyphRange = [layoutManager glyphRangeForTextContainer:layoutManager.textContainers.firstObject];
+  [layoutManager drawBackgroundForGlyphRange:glyphRange atPoint:origin];
+  [layoutManager drawGlyphsForGlyphRange:glyphRange atPoint:origin];
+}
+
 - (void)testDrawingMatchesAPlainTextStorage
 {
   RCTTextLayoutManager *textLayoutManager = [RCTTextLayoutManager new];
@@ -267,18 +360,162 @@ static NSData *Pixels(CGSize size, void (^draw)(void))
       NSData *reference = Pixels(frame.size, ^{
         CGSize size =
             setting.paragraphAttributes.adjustsFontSizeToFit ? frame.size : CGSizeMake(frame.size.width, CGFLOAT_MAX);
-        NSTextStorage *textStorage = ReferenceTextStorage(text.attributedString, setting.paragraphAttributes, size);
-        NSLayoutManager *layoutManager = textStorage.layoutManagers.firstObject;
-        NSTextContainer *textContainer = layoutManager.textContainers.firstObject;
-        NSRange glyphRange = [layoutManager glyphRangeForTextContainer:textContainer];
-        [layoutManager drawBackgroundForGlyphRange:glyphRange atPoint:frame.origin];
-        [layoutManager drawGlyphsForGlyphRange:glyphRange atPoint:frame.origin];
+        Draw(ReferenceTextStorage(text.attributedString, setting.paragraphAttributes, size), frame.origin);
       });
 
       XCTAssertNotEqualObjects(drawn, blank, @"%@", where);
       XCTAssertEqualObjects(drawn, reference, @"%@", where);
     }
   }
+}
+
+static TextMeasurement Measure(
+    RCTTextLayoutManager *textLayoutManager,
+    const AttributedString &attributedString,
+    const ParagraphAttributes &paragraphAttributes,
+    CGFloat width)
+{
+  TextLayoutContext layoutContext;
+  layoutContext.pointScaleFactor = 100; // Sizes are rounded up to whole pixels.
+  LayoutConstraints layoutConstraints;
+  layoutConstraints.maximumSize = {
+      .width = static_cast<Float>(width), .height = std::numeric_limits<Float>::infinity()};
+  return [textLayoutManager measureAttributedString:attributedString
+                                paragraphAttributes:paragraphAttributes
+                                      layoutContext:layoutContext
+                                  layoutConstraints:layoutConstraints];
+}
+
+static const CGFloat kMargin = 8;
+
+static NSData *Drawing(
+    RCTTextLayoutManager *textLayoutManager,
+    const AttributedString &attributedString,
+    const ParagraphAttributes &paragraphAttributes,
+    CGSize size)
+{
+  // The margin shows what is drawn outside of the frame.
+  return Pixels(CGSizeMake(size.width + 2 * kMargin, size.height + 2 * kMargin), ^{
+    [textLayoutManager drawAttributedString:attributedString
+                        paragraphAttributes:paragraphAttributes
+                                      frame:{CGPointMake(kMargin, kMargin), size}
+                          drawHighlightPath:nil];
+  });
+}
+
+/*
+ * A long text with a line limit is measured and drawn like a text storage that has the whole text.
+ */
+- (void)testLongTextsWithALineLimitMatchAPlainTextStorage
+{
+  RCTTextLayoutManager *textLayoutManager = [RCTTextLayoutManager new];
+
+  const CGFloat width = 200;
+
+  for (const auto &text : LongTexts()) {
+    for (const auto &setting : LineLimits()) {
+      NSString *where = [NSString stringWithFormat:@"%s, %s", text.name, setting.name];
+      NSTextStorage *textStorage =
+          ReferenceTextStorage(text.attributedString, setting.paragraphAttributes, CGSizeMake(width, CGFLOAT_MAX));
+      // A text with a line that wraps is as wide as its container.
+      CGSize size = CGSizeZero;
+      NSUInteger length = 0;
+      for (NSArray *line in Lines(textStorage)) {
+        CGRect usedRect = [line[1] CGRectValue];
+        length += [line[0] length];
+        BOOL wraps = length < textStorage.length && ![line[0] hasSuffix:@"\n"];
+        size.width = MAX(size.width, wraps ? width : CGRectGetWidth(usedRect));
+        size.height = CGRectGetMaxY(usedRect);
+      }
+
+      TextMeasurement measurement =
+          Measure(textLayoutManager, text.attributedString, setting.paragraphAttributes, width);
+      XCTAssertEqualWithAccuracy(measurement.size.width, size.width, 0.02, @"%@", where);
+      XCTAssertEqualWithAccuracy(measurement.size.height, size.height, 0.02, @"%@", where);
+
+      size = CGSizeMake(width, ceil(size.height));
+      NSData *drawn = Drawing(textLayoutManager, text.attributedString, setting.paragraphAttributes, size);
+      NSData *reference = Pixels(CGSizeMake(size.width + 2 * kMargin, size.height + 2 * kMargin), ^{
+        Draw(textStorage, CGPointMake(kMargin, kMargin));
+      });
+      XCTAssertEqualObjects(drawn, reference, @"%@", where);
+    }
+  }
+}
+
+/*
+ * The ellipsis has the colors of the text before it, whatever the colors of the hidden text are.
+ */
+- (void)testEllipsisHasTheColorsOfTheTextBeforeIt
+{
+  RCTTextLayoutManager *textLayoutManager = [RCTTextLayoutManager new];
+  const std::string words = Repeat("The quick brown fox jumps over the lazy dog. ", 20);
+  AttributedString::Fragment blue = Fragment(words, 14);
+  blue.textAttributes.foregroundColor = colorFromRGBA(0, 0, 255, 255);
+  AttributedString::Fragment redOnYellow = Fragment(words, 14);
+  redOnYellow.textAttributes.foregroundColor = colorFromRGBA(255, 0, 0, 255);
+  redOnYellow.textAttributes.backgroundColor = colorFromRGBA(255, 255, 0, 255);
+
+  CGSize size = CGSizeMake(200, 40);
+  NSData *drawnBlue = Drawing(textLayoutManager, Text({blue}), LineLimit(2), size);
+  NSData *drawnRedOnYellow = Drawing(textLayoutManager, Text({redOnYellow}), LineLimit(2), size);
+  XCTAssertNotEqualObjects(drawnBlue, drawnRedOnYellow);
+  XCTAssertEqualObjects(Drawing(textLayoutManager, Text({blue, redOnYellow}), LineLimit(2), size), drawnBlue);
+  XCTAssertEqualObjects(Drawing(textLayoutManager, Text({redOnYellow, blue}), LineLimit(2), size), drawnRedOnYellow);
+}
+
+/*
+ * A measurement has an attachment for every inline view, also for those in the hidden text.
+ */
+- (void)testInlineViewsInHiddenTextAreClipped
+{
+  AttributedString::Fragment words = Fragment(Repeat("The quick brown fox jumps over the lazy dog. ", 20), 14);
+  AttributedString::Fragment inlineView = Fragment(AttributedString::Fragment::AttachmentCharacter(), 14);
+  inlineView.parentShadowView.layoutMetrics.frame.size = {.width = 20, .height = 10};
+
+  TextMeasurement measurement =
+      Measure([RCTTextLayoutManager new], Text({inlineView, words, inlineView, words}), LineLimit(2), 200);
+
+  XCTAssertEqual(measurement.attachments.size(), 2u);
+  XCTAssertFalse(measurement.attachments.front().isClipped);
+  XCTAssertTrue(measurement.attachments.back().isClipped);
+}
+
+/*
+ * TextKit makes glyphs for all the text it gets, so most of the hidden text is left out. A text storage posts a
+ * notification when it gets its text if the enableIOSTextStorageWithoutNotifications feature flag is off.
+ */
+- (void)testMostOfTheHiddenTextIsNotLaidOut
+{
+  XCTAssertTrue(NSThread.isMainThread);
+  ReactNativeFeatureFlags::override(std::make_unique<TextStorageWithNotificationsFeatureFlags>());
+  AttributedString::Fragment words = Fragment(Repeat("The quick brown fox jumps over the lazy dog. ", 250), 14, "", 20);
+  std::vector<NamedText> texts = {
+      {"one paragraph", Text({words})}, {"title", Text({Fragment("A title\n", 24, "", 32), words})}};
+
+  __block NSUInteger longestText = 0;
+  id<NSObject> observer =
+      [NSNotificationCenter.defaultCenter addObserverForName:NSTextStorageDidProcessEditingNotification
+                                                      object:nil
+                                                       queue:nil
+                                                  usingBlock:^(NSNotification *note) {
+                                                    if (NSThread.isMainThread) {
+                                                      longestText = MAX([note.object length], longestText);
+                                                    }
+                                                  }];
+  RCTTextLayoutManager *textLayoutManager = [RCTTextLayoutManager new];
+  for (const auto &text : texts) {
+    longestText = 0;
+    TextMeasurement measurement = Measure(textLayoutManager, text.attributedString, LineLimit(2), 200);
+    NSUInteger longestMeasuredText = longestText;
+    longestText = 0;
+    Drawing(textLayoutManager, text.attributedString, LineLimit(2), CGSizeMake(200, ceil(measurement.size.height)));
+
+    XCTAssertGreaterThan(longestMeasuredText, 0u, @"%s", text.name);
+    XCTAssertLessThan(longestMeasuredText, 1000u, @"%s", text.name);
+    XCTAssertEqual(longestText, longestMeasuredText, @"%s", text.name);
+  }
+  [NSNotificationCenter.defaultCenter removeObserver:observer];
 }
 
 /*
