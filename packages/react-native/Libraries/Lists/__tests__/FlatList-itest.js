@@ -412,6 +412,116 @@ describe('<FlatList>', () => {
           </rn-scrollView>,
         );
       });
+
+      describe('when it is not provided', () => {
+        // Every row is measured once. Then the rows between the ones that
+        // initialNumToRender keeps and the render window unmount, and so do the
+        // rows after the window. A spacer takes the place of both.
+        const HEADER_HEIGHT = 100;
+        const ROW_HEIGHT = 50;
+        const DATA = Array.from({length: 200}, (_, i) => ({key: String(i)}));
+
+        let contentHeight = 0;
+        let contentSizeChanges = 0;
+        let flatListRef = createRef<FlatList<{key: string}>>();
+        let root: Fantom.Root;
+        let timers: Fantom.TimerMock;
+
+        function render(
+          headerHeight: number,
+          firstRowHeight: number,
+          initialScrollIndex: ?number,
+        ) {
+          Fantom.runTask(() => {
+            root.render(
+              <FlatList
+                ref={flatListRef}
+                data={DATA}
+                extraData={firstRowHeight}
+                initialScrollIndex={initialScrollIndex}
+                onScrollToIndexFailed={() => {}}
+                windowSize={5}
+                ListHeaderComponent={<View style={{height: headerHeight}} />}
+                renderItem={({index}) => (
+                  <View
+                    style={{height: index === 0 ? firstRowHeight : ROW_HEIGHT}}
+                  />
+                )}
+                onContentSizeChange={(_, height) => {
+                  contentHeight = height;
+                  contentSizeChanges++;
+                }}
+              />,
+            );
+          });
+        }
+
+        // Delivers layout events and runs batched updates until the content size
+        // stops changing. Returns whether it did.
+        function settle(): boolean {
+          let quietSteps = 0;
+          for (let step = 0; step < 50 && quietSteps < 5; step++) {
+            const changesBefore = contentSizeChanges;
+            Fantom.flushAllNativeEvents();
+            timers.advanceTimersByTime(100);
+            quietSteps =
+              contentSizeChanges === changesBefore ? quietSteps + 1 : 0;
+          }
+          return quietSteps === 5;
+        }
+
+        function scrollTo(y: number) {
+          const scrollView = nullthrows(
+            flatListRef.current,
+          ).getNativeScrollRef();
+          Fantom.scrollTo(nullthrows(scrollView), {x: 0, y, zoomScale: 1});
+          expect(settle()).toBe(true);
+        }
+
+        beforeEach(() => {
+          contentHeight = 0;
+          contentSizeChanges = 0;
+          flatListRef = createRef();
+          timers = Fantom.installTimerMock();
+          root = Fantom.createRoot({viewportWidth: 400, viewportHeight: 500});
+        });
+
+        afterEach(() => {
+          timers.uninstall();
+          root.destroy();
+        });
+
+        for (const [change, headerHeight, firstRowHeight, startIndex] of [
+          ['the header grows', HEADER_HEIGHT + 40, ROW_HEIGHT, null],
+          ['the header shrinks', HEADER_HEIGHT - 40, ROW_HEIGHT, null],
+          ['the first row grows', HEADER_HEIGHT, ROW_HEIGHT + 40, null],
+          // The first rows are not kept then, so a spacer follows the header.
+          [
+            'the header of a list with initialScrollIndex grows',
+            HEADER_HEIGHT + 40,
+            ROW_HEIGHT,
+            100,
+          ],
+        ]) {
+          it(`settles at the right content height after ${change}`, () => {
+            render(HEADER_HEIGHT, ROW_HEIGHT, startIndex);
+            expect(settle()).toBe(true);
+            for (let y = 0; y < DATA.length * ROW_HEIGHT; y += 1000) {
+              scrollTo(y);
+            }
+            // The edge of the render window is inside of the part of a row that
+            // the change moves.
+            scrollTo(5020);
+
+            render(headerHeight, firstRowHeight, startIndex);
+
+            expect(settle()).toBe(true);
+            expect(contentHeight).toBe(
+              headerHeight + firstRowHeight + (DATA.length - 1) * ROW_HEIGHT,
+            );
+          });
+        }
+      });
     });
 
     describe('initialNumToRender', () => {
