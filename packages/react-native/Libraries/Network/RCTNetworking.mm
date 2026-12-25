@@ -308,7 +308,7 @@ RCT_EXPORT_MODULE()
 
 - (RCTURLRequestCancellationBlock)buildRequest:(NSDictionary<NSString *, id> *)query
                              devToolsRequestId:(NSString *)devToolsRequestId
-                               completionBlock:(void (^)(NSURLRequest *request))block
+                               completionBlock:(void (^)(NSURLRequest *request, NSError *bodyError))block
 {
   RCTAssertThread(_methodQueue, @"buildRequest: must be called on request queue");
 
@@ -341,8 +341,10 @@ RCT_EXPORT_MODULE()
                      devToolsRequestId:devToolsRequestId
                               callback:^(NSError *error, NSDictionary<NSString *, id> *result) {
                                 if (error) {
-                                  RCTLogError(@"Error processing request body: %@", error);
-                                  // Ideally we'd circle back to JS here and notify an error/abort on the request.
+                                  RCTLogWarn(@"Error processing request body: %@", error);
+                                  dispatch_async(self->_methodQueue, ^{
+                                    block(request, error);
+                                  });
                                   return (RCTURLRequestCancellationBlock)nil;
                                 }
                                 request.HTTPBody = result[@"body"];
@@ -371,7 +373,7 @@ RCT_EXPORT_MODULE()
                                 }
 
                                 dispatch_async(self->_methodQueue, ^{
-                                  block(request);
+                                  block(request, nil);
                                 });
 
                                 return (RCTURLRequestCancellationBlock)nil;
@@ -445,6 +447,10 @@ RCT_EXPORT_MODULE()
                                  data ? @{@"body" : data, @"contentType" : RCTNullIfNil(response.MIMEType)} : nil);
                            });
                          }];
+    if (!task) {
+      NSString *message = [NSString stringWithFormat:@"No suitable URL request handler found for %@", request.URL];
+      return callback(RCTErrorWithMessage(message), nil);
+    }
 
     [task start];
 
@@ -587,6 +593,7 @@ RCT_EXPORT_MODULE()
 }
 
 - (void)sendRequest:(NSURLRequest *)request
+             bodyError:(NSError *)bodyError
           responseType:(NSString *)responseType
     incrementalUpdates:(BOOL)incrementalUpdates
         responseSender:(RCTResponseSenderBlock)responseSender
@@ -713,6 +720,13 @@ RCT_EXPORT_MODULE()
     [RCTInspectorNetworkReporter reportConnectionTiming:task.devToolsRequestId request:task.request];
   }
 
+  if (bodyError) {
+    // There is nothing to send, so the task ends without a start (and without a token). JavaScript has the request ID
+    // by now, and only then it accepts the error.
+    [task URLRequest:nil didCompleteWithError:bodyError];
+    return;
+  }
+
   [task start];
 }
 
@@ -816,10 +830,11 @@ RCT_EXPORT_MODULE()
     // loading a large file to build the request body
     [self buildRequest:queryDict
         devToolsRequestId:devToolsRequestId
-          completionBlock:^(NSURLRequest *request) {
+          completionBlock:^(NSURLRequest *request, NSError *bodyError) {
             NSString *responseType = [RCTConvert NSString:queryDict[@"responseType"]];
             BOOL incrementalUpdates = [RCTConvert BOOL:queryDict[@"incrementalUpdates"]];
             [self sendRequest:request
+                         bodyError:bodyError
                       responseType:responseType
                 incrementalUpdates:incrementalUpdates
                     responseSender:responseSender
