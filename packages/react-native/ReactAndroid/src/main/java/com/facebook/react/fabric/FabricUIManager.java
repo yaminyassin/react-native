@@ -251,9 +251,10 @@ public class FabricUIManager
           // but if that happens, something is terribly wrong
           mMountItemDispatcher.dispatchMountItems(items);
           // Only called when a surface's root view attaches, before the surface counts as attached,
-          // so the dispatch above skips its pull. Pull model: the next frame pulls it.
+          // so the dispatch above skips its pull. Pull model: the next frame pulls it, or a task
+          // while the host is paused.
           if (mMountItemDispatcher.hasSurfaceIdsToPull()) {
-            mDispatchUIFrameCallback.schedule();
+            mDispatchUIFrameCallback.onItemsQueued();
           }
         }
       };
@@ -1227,6 +1228,7 @@ public class FabricUIManager
       }
     } else {
       mPendingReactRevisionMerges.add(surfaceId);
+      mDispatchUIFrameCallback.onItemsQueued();
     }
   }
 
@@ -1461,7 +1463,9 @@ public class FabricUIManager
   }
 
   @Override
-  public void onHostDestroy() {}
+  public void onHostDestroy() {
+    mDispatchUIFrameCallback.onActivityDestroyed();
+  }
 
   @Override
   @Deprecated
@@ -1736,8 +1740,7 @@ public class FabricUIManager
 
     @Override
     public void onItemsQueued() {
-      // Items may be queued from any thread while the DISPATCH_UI frame callback is idle.
-      mDispatchUIFrameCallback.schedule();
+      mDispatchUIFrameCallback.onItemsQueued();
     }
   }
 
@@ -1766,6 +1769,11 @@ public class FabricUIManager
     private volatile boolean mIsMountingEnabled = true;
 
     private volatile boolean mShouldSchedule = false;
+
+    // True while the host has an activity that is paused. Without an activity, items wait for the
+    // next resume: a Modal that mounts without one would never open.
+    private volatile boolean mIsPaused = false;
+    private final AtomicBoolean mPausedTaskPending = new AtomicBoolean(false);
 
     private final AtomicBoolean mScheduleTaskPending = new AtomicBoolean(false);
     private volatile boolean mIsScheduled = false;
@@ -1799,9 +1807,52 @@ public class FabricUIManager
           .postFrameCallback(ReactChoreographer.CallbackType.DISPATCH_UI, this);
     }
 
+    /** Items may be queued from any thread while the DISPATCH_UI frame callback is not armed. */
+    @AnyThread
+    void onItemsQueued() {
+      if (mIsPaused) {
+        scheduleWhilePaused();
+      } else if (ReactNativeFeatureFlags.disableIdleMountItemFrameCallbackRearmAndroid()) {
+        schedule();
+      }
+    }
+
+    /**
+     * JavaScript may keep committing while the host is paused, but no frame runs that would empty
+     * the queues. A single task on the UI thread mounts everything that is queued when it runs.
+     */
+    @AnyThread
+    private void scheduleWhilePaused() {
+      if (mDestroyed || !mIsMountingEnabled || !mPausedTaskPending.compareAndSet(false, true)) {
+        return;
+      }
+      UiThreadUtil.runOnUiThread(
+          new GuardedRunnable(mReactApplicationContext) {
+            @Override
+            public void runGuarded() {
+              try {
+                if (mIsPaused) {
+                  mountQueuedItems(System.nanoTime(), false);
+                }
+              } finally {
+                mPausedTaskPending.set(false);
+              }
+              // Items queued while the task ran did not schedule another one.
+              if (mIsPaused && hasQueuedItems()) {
+                scheduleWhilePaused();
+              }
+            }
+          });
+    }
+
+    private boolean hasQueuedItems() {
+      return mMountItemDispatcher.hasPendingItems() || !mPendingReactRevisionMerges.isEmpty();
+    }
+
     @UiThread
     @ThreadConfined(UI)
     void resume() {
+      mIsPaused = false;
       mShouldSchedule = true;
       schedule();
     }
@@ -1813,6 +1864,17 @@ public class FabricUIManager
           .removeFrameCallback(ReactChoreographer.CallbackType.DISPATCH_UI, this);
       mShouldSchedule = false;
       mIsScheduled = false;
+      mIsPaused = mReactApplicationContext.hasCurrentActivity();
+      // Checked after mIsPaused is set, so that an item queued in between is not missed.
+      if (mIsPaused && hasQueuedItems()) {
+        scheduleWhilePaused();
+      }
+    }
+
+    @UiThread
+    @ThreadConfined(UI)
+    void onActivityDestroyed() {
+      mIsPaused = false;
     }
 
     @Override
@@ -1820,7 +1882,13 @@ public class FabricUIManager
     @ThreadConfined(UI)
     public void doFrameGuarded(long frameTimeNanos) {
       mIsScheduled = false;
+      mountQueuedItems(frameTimeNanos, true);
+    }
 
+    /** Animations advance only in frames, so they stand still while the host is paused. */
+    @UiThread
+    @ThreadConfined(UI)
+    private void mountQueuedItems(long frameTimeNanos, boolean isFrame) {
       if (!mIsMountingEnabled) {
         FLog.w(TAG, "Not flushing pending UI operations: exception was previously thrown");
         return;
@@ -1846,8 +1914,10 @@ public class FabricUIManager
       // Read mBinding once: invalidate() can null it from the ReactHost thread mid-frame.
       FabricUIManagerBinding binding = mBinding;
       if (binding != null) {
-        // Drive any animations from C++.
-        binding.driveCxxAnimations();
+        if (isFrame) {
+          // Drive any animations from C++.
+          binding.driveCxxAnimations();
+        }
         binding.drainPreallocateViewsQueue();
       }
 
@@ -1869,7 +1939,7 @@ public class FabricUIManager
         schedule();
       }
 
-      if (ReactNativeFeatureFlags.useSharedAnimatedBackend() && mBinding != null) {
+      if (isFrame && ReactNativeFeatureFlags.useSharedAnimatedBackend() && mBinding != null) {
         mBinding.driveAnimationBackend(frameTimeNanos);
       }
 
