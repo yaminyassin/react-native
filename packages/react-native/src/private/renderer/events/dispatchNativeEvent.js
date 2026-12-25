@@ -15,8 +15,7 @@ import {
   customDirectEventTypes,
 } from '../../../../Libraries/Renderer/shims/ReactNativeViewConfigRegistry';
 import {
-  setBubbledPropName,
-  setCapturedPropName,
+  getEventSlots,
   setEventInitTimeStamp,
 } from '../../webapis/dom/events/internals/EventInternals';
 import {dispatchTrustedEvent} from '../../webapis/dom/events/internals/EventTargetInternals';
@@ -103,22 +102,14 @@ export default function dispatchNativeEvent(
       // dispatch and stash them on the event so per-ancestor
       // `EVENT_TARGET_GET_DECLARATIVE_LISTENER_KEY` lookups can read them
       // directly, avoiding the per-call `getEventTypePropName` hash lookup.
+      const slots = getEventSlots(syntheticEvent);
       if (bubbleConfig != null) {
         const phasedRegistrationNames = bubbleConfig.phasedRegistrationNames;
-        setBubbledPropName(
-          syntheticEvent,
-          phasedRegistrationNames.bubbled ?? null,
-        );
-        setCapturedPropName(
-          syntheticEvent,
-          phasedRegistrationNames.captured ?? null,
-        );
+        slots.bubbledPropName = phasedRegistrationNames.bubbled ?? null;
+        slots.capturedPropName = phasedRegistrationNames.captured ?? null;
       } else if (directConfig != null) {
-        setBubbledPropName(
-          syntheticEvent,
-          directConfig.registrationName ?? null,
-        );
-        setCapturedPropName(syntheticEvent, null);
+        slots.bubbledPropName = directConfig.registrationName ?? null;
+        slots.capturedPropName = null;
       }
 
       // Pass `rethrowListenerErrors: true` so the first listener error is

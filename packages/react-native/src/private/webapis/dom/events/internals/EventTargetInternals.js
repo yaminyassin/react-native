@@ -16,6 +16,7 @@
 
 import type Event from '../Event';
 import type EventTarget from '../EventTarget';
+import type {EventCallback, ListenersMap} from '../EventTarget';
 
 import {setIsTrusted} from './EventInternals';
 
@@ -34,10 +35,26 @@ export const EVENT_TARGET_GET_THE_PARENT_KEY = Symbol(
  * During event dispatch, this method is called before processing explicitly
  * registered `addEventListener` listeners. If it returns a non-null callback,
  * that callback is invoked as an event listener.
+ *
+ * It is looked up once per target and called without `this`, because it runs
+ * twice for every target on the path of every event.
  */
 export const EVENT_TARGET_GET_DECLARATIVE_LISTENER_KEY: symbol = Symbol(
   'EventTarget[get listener from props]',
 );
+
+/**
+ * `event.type` is the event type. `isCapture` distinguishes the capture pass
+ * from the bubble pass — it cannot be derived from `event.eventPhase`, which is
+ * only set for targets that have a listener. `propName` is the name of the prop
+ * for this pass, or `undefined` if whoever created the event did not know it.
+ */
+export type GetDeclarativeListener = (
+  target: EventTarget,
+  event: Event,
+  isCapture: boolean,
+  propName: string | null | void,
+) => EventCallback | null;
 
 /**
  * This is only exposed to implement the method in `EventTarget`.
@@ -45,23 +62,86 @@ export const EVENT_TARGET_GET_DECLARATIVE_LISTENER_KEY: symbol = Symbol(
  */
 export const INTERNAL_DISPATCH_METHOD_KEY = Symbol('EventTarget[dispatch]');
 
-const EVENT_DISPATCH_PARENT_CACHE_KEY = Symbol(
-  'EventTarget[dispatch parent cache]',
-);
+/**
+ * What the dispatch of an event has to know about a target on the event path.
+ *
+ * Every event goes through all ancestors of its target, twice, and most of them
+ * do not listen. So this is in an object of its own, which links to the one of
+ * the parent: reading a field of it is many times faster than looking up a
+ * symbol in a target and its prototypes.
+ */
+export type EventPathNode = {
+  readonly target: EventTarget,
+  readonly getDeclarativeListener: GetDeclarativeListener | null,
+  // `undefined` until the first dispatch, because a target can get listeners
+  // before it has a parent. `null` if there is no parent.
+  parent: EventPathNode | null | void,
+  capturingListeners: ListenersMap | null,
+  bubblingListeners: ListenersMap | null,
+};
+
+const EVENT_PATH_NODE_KEY = Symbol('EventTarget[event path node]');
+
+export function getEventPathNode(target: EventTarget): EventPathNode {
+  const node: EventPathNode | void =
+    // $FlowExpectedError[prop-missing] symbol-keyed slot
+    target[EVENT_PATH_NODE_KEY];
+  if (node !== undefined) {
+    return node;
+  }
+  const newNode: EventPathNode = {
+    target,
+    getDeclarativeListener:
+      // $FlowExpectedError[prop-missing] symbol-keyed method
+      target[EVENT_TARGET_GET_DECLARATIVE_LISTENER_KEY] ?? null,
+    parent: undefined,
+    capturingListeners: null,
+    bubblingListeners: null,
+  };
+  // $FlowExpectedError[prop-missing] symbol-keyed slot
+  target[EVENT_PATH_NODE_KEY] = newNode;
+  return newNode;
+}
+
+/**
+ * Builds the event path of a target: the target itself and its ancestors
+ * (see https://dom.spec.whatwg.org/#event-path), or the first ones of them.
+ */
+export function getEventPath(
+  target: EventTarget,
+  maxLength: number = Infinity,
+): ReadonlyArray<EventPathNode> {
+  const path = [];
+  let node: EventPathNode | null = getEventPathNode(target);
+  while (node !== null && path.length < maxLength) {
+    path.push(node);
+    let parent: EventPathNode | null | void = node.parent;
+    if (parent === undefined) {
+      parent = findParent(node);
+    }
+    node = parent;
+  }
+  return path;
+}
+
+/**
+ * Finds the parents of all ancestors too. The path of an event stays what it was
+ * when a listener removes a part of it, which then forgets its parent.
+ */
+function findParent(node: EventPathNode): EventPathNode | null {
+  let child: EventPathNode | null = node;
+  while (child != null && child.parent === undefined) {
+    const parentTarget: EventTarget | null =
+      child.target[EVENT_TARGET_GET_THE_PARENT_KEY]();
+    const parent = parentTarget == null ? null : getEventPathNode(parentTarget);
+    child.parent = parent;
+    child = parent;
+  }
+  return node.parent ?? null;
+}
 
 export function getEventTargetParent(target: EventTarget): EventTarget | null {
-  // The slot is `undefined` until populated; a populated slot may hold
-  // `null` (no parent), so check against `undefined` rather than nullishness.
-  const cached: EventTarget | null | void =
-    // $FlowExpectedError[prop-missing] symbol-keyed slot
-    target[EVENT_DISPATCH_PARENT_CACHE_KEY];
-  if (cached !== undefined) {
-    return cached;
-  }
-  const parent: EventTarget | null = target[EVENT_TARGET_GET_THE_PARENT_KEY]();
-  // $FlowExpectedError[prop-missing] symbol-keyed slot
-  target[EVENT_DISPATCH_PARENT_CACHE_KEY] = parent;
-  return parent;
+  return getEventPath(target, 2)[1]?.target ?? null;
 }
 
 /**

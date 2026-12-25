@@ -8,7 +8,9 @@
  * @format
  */
 
+import type Event from '../../webapis/dom/events/Event';
 import type EventTarget from '../../webapis/dom/events/EventTarget';
+import type {EventPathNode} from '../../webapis/dom/events/internals/EventTargetInternals';
 import type {ReadOnlyNodeWithEventTarget} from '../../webapis/dom/nodes/ReadOnlyNode';
 import type {DispatchConfig} from './LegacySyntheticEvent';
 import type {TouchEvent} from './ResponderTouchHistoryStore';
@@ -18,7 +20,10 @@ import {
   setCurrentTarget,
   setTarget,
 } from '../../webapis/dom/events/internals/EventInternals';
-import {getEventTargetParent} from '../../webapis/dom/events/internals/EventTargetInternals';
+import {
+  getEventPath,
+  getEventTargetParent,
+} from '../../webapis/dom/events/internals/EventTargetInternals';
 import {
   getCurrentProps,
   getNativeElementReference,
@@ -55,6 +60,12 @@ function getHandler(
 function asEventTarget(node: ReadOnlyElement): ReadOnlyNodeWithEventTarget {
   const eventTarget: ReadOnlyNodeWithEventTarget = node;
   return eventTarget;
+}
+
+// Only elements have handlers in props.
+function asElement(target: EventTarget): ReadOnlyElement {
+  // $FlowExpectedError[incompatible-type]
+  return target;
 }
 
 // The currently active responder (tracked as a public instance)
@@ -287,15 +298,15 @@ function negotiateResponder(
     return null;
   }
 
-  // Build ancestor path (root to dispatch node)
-  const path: Array<ReadOnlyElement> = [];
-  let node: ?ReadOnlyElement = dispatchNode;
-  while (node != null) {
-    path.unshift(node);
-    node = getResponderParentElement(node);
-  }
-
+  // Use prop names from the dispatch config
   const dispatchConfig = responderEventTypes[shouldSetEventName];
+  const {phasedRegistrationNames} = dispatchConfig;
+  if (phasedRegistrationNames == null) {
+    return null;
+  }
+  const bubblePropName = phasedRegistrationNames.bubbled;
+  const capturePropName = phasedRegistrationNames.captured;
+
   const event = new ResponderEvent(
     shouldSetEventName,
     {bubbles: true, cancelable: true},
@@ -305,41 +316,47 @@ function negotiateResponder(
   );
   setTarget(event, asEventTarget(target));
 
-  // Use prop names from the dispatch config
-  const {phasedRegistrationNames} = dispatchConfig;
-  if (phasedRegistrationNames == null) {
-    return null;
-  }
-  const bubblePropName = phasedRegistrationNames.bubbled;
-  const capturePropName = phasedRegistrationNames.captured;
+  // Whether a node has a handler that wants the node to be the responder.
+  const askNode = (
+    node: EventPathNode,
+    isCapture: boolean,
+    propName: string,
+  ): boolean => {
+    const getHandlerFromProps = node.getDeclarativeListener;
+    if (getHandlerFromProps === null) {
+      return false;
+    }
+    const handler: ((event: Event) => unknown) | null = getHandlerFromProps(
+      node.target,
+      event,
+      isCapture,
+      propName,
+    );
+    if (handler === null) {
+      return false;
+    }
+    setCurrentTarget(event, node.target);
+    const result = handler(event);
+    setCurrentTarget(event, null);
+    return result === true;
+  };
+
+  const path = getEventPath(asEventTarget(dispatchNode));
 
   // Capture phase: root → target
-  for (let i = 0; i < path.length; i++) {
-    const currentNode = path[i];
-    const handler = getHandler(currentNode, capturePropName);
-    if (handler != null) {
-      setCurrentTarget(event, asEventTarget(currentNode));
-      if (handler(event) === true) {
-        setCurrentTarget(event, null);
-        return currentNode;
-      }
+  for (let i = path.length - 1; i >= 0; i--) {
+    if (askNode(path[i], true, capturePropName)) {
+      return asElement(path[i].target);
     }
   }
 
   // Bubble phase: target → root
-  for (let i = path.length - 1; i >= 0; i--) {
-    const currentNode = path[i];
-    const handler = getHandler(currentNode, bubblePropName);
-    if (handler != null) {
-      setCurrentTarget(event, asEventTarget(currentNode));
-      if (handler(event) === true) {
-        setCurrentTarget(event, null);
-        return currentNode;
-      }
+  for (let i = 0; i < path.length; i++) {
+    if (askNode(path[i], false, bubblePropName)) {
+      return asElement(path[i].target);
     }
   }
 
-  setCurrentTarget(event, null);
   return null;
 }
 
