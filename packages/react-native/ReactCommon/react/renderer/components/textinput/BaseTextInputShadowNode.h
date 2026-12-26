@@ -148,6 +148,15 @@ class BaseTextInputShadowNode
   std::shared_ptr<const TextLayoutManager> textLayoutManager_;
 
  private:
+  bool shouldNewRevisionDirtyMeasurement(const ShadowNode &sourceShadowNode, const ShadowNodeFragment &fragment)
+      const override
+  {
+    // Whoever replaced the measure function may measure more than this node
+    // knows about, so then every revision is measured.
+    return fragment.props != nullptr || BaseShadowNode::getState() != sourceShadowNode.getState() ||
+        !BaseShadowNode::hasOwnMeasureFunc();
+  }
+
   /*
    * Creates a `State` object if needed.
    */

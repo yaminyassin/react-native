@@ -21,6 +21,7 @@
 #include <react/renderer/components/view/ViewComponentDescriptor.h>
 #include <react/renderer/components/view/conversions.h>
 #include <react/renderer/core/ConcreteComponentDescriptor.h>
+#include <react/renderer/core/PropsParserContext.h>
 #include <react/renderer/element/ComponentBuilder.h>
 #include <react/renderer/element/Element.h>
 
@@ -41,6 +42,7 @@ class OneCharacterPerLineTextLayoutManager final : public TextLayoutManager {
       const ParagraphAttributes& /*paragraphAttributes*/,
       const TextLayoutContext& /*layoutContext*/,
       const LayoutConstraints& /*layoutConstraints*/) const override {
+    measureCount++;
     Float height = 0;
     for (const auto& fragment : attributedStringBox.getValue().getFragments()) {
       height += static_cast<Float>(fragment.string.size()) * 10 *
@@ -48,6 +50,8 @@ class OneCharacterPerLineTextLayoutManager final : public TextLayoutManager {
     }
     return {.size = {.width = 10, .height = height}, .attachments = {}};
   }
+
+  mutable int measureCount{0};
 };
 
 // NOLINTNEXTLINE(modernize-avoid-c-arrays)
@@ -249,6 +253,16 @@ class BaseTextInputShadowNodeTest : public ::testing::Test {
     });
   }
 
+  void commitFontScale(Float fontSizeMultiplier) {
+    auto layoutContext = rootShadowNode_->getConcreteProps().layoutContext;
+    layoutContext.fontSizeMultiplier = fontSizeMultiplier;
+    rootShadowNode_ = rootShadowNode_->clone(
+        PropsParserContext{-1, ContextContainer{}},
+        rootShadowNode_->getConcreteProps().layoutConstraints,
+        layoutContext);
+    layOutAndSeal();
+  }
+
   Float inputHeight() const {
     return LayoutableShadowNode::computeRelativeLayoutMetrics(
                inputShadowNode_->getFamily(), *rootShadowNode_, {})
@@ -271,6 +285,17 @@ class BaseTextInputShadowNodeTest : public ::testing::Test {
   std::shared_ptr<ViewShadowNode> siblingShadowNode_;
   float siblingHeight_{0};
 };
+
+TEST_F(BaseTextInputShadowNodeTest, keepsItsMeasurementWhenASiblingChanges) {
+  commitEdit("abcde");
+  commitSibling();
+  auto measureCount = textLayoutManager_->measureCount;
+
+  commitSibling();
+
+  EXPECT_EQ(textLayoutManager_->measureCount, measureCount);
+  EXPECT_EQ(inputHeight(), 50);
+}
 
 TEST_F(BaseTextInputShadowNodeTest, isMeasuredAgainWhenTheUserEditsTheText) {
   commitEdit("abcde");
@@ -306,7 +331,7 @@ TEST_F(BaseTextInputShadowNodeTest, hasTheSizeOfTheTextThatReactRendered) {
   EXPECT_EQ(inputHeight(), 20);
 }
 
-TEST_F(BaseTextInputShadowNodeTest, isMeasuredWithAnEditThatReactDoesNotKnow) {
+TEST_F(BaseTextInputShadowNodeTest, keepsTheSizeOfAnEditThatReactDoesNotKnow) {
   commitEdit("abcd");
   commitEdit("abcde");
 
@@ -316,6 +341,24 @@ TEST_F(BaseTextInputShadowNodeTest, isMeasuredWithAnEditThatReactDoesNotKnow) {
     props.mostRecentEventCount = 1;
   });
   EXPECT_EQ(inputHeight(), 50);
+
+  commitSibling();
+  EXPECT_EQ(inputHeight(), 50);
+
+  commitProps([](auto& props) {
+    props.text = "abcdef";
+    props.mostRecentEventCount = 2;
+  });
+  EXPECT_EQ(inputHeight(), 60);
+}
+
+TEST_F(BaseTextInputShadowNodeTest, isMeasuredAgainWhenTheFontScaleChanges) {
+  commitSibling();
+  commitSibling();
+  ASSERT_EQ(inputHeight(), 30);
+
+  commitFontScale(2);
+  EXPECT_EQ(inputHeight(), 60);
 }
 
 class FormattedTextInputTest : public BaseTextInputShadowNodeTest {
