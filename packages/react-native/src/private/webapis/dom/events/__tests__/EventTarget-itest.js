@@ -303,6 +303,51 @@ describe('EventTarget', () => {
     });
   });
 
+  describe('the `capture` option', () => {
+    // Code without types can pass anything.
+    const bubbling: ReadonlyArray<$FlowFixMe> = [
+      undefined,
+      null,
+      false,
+      0,
+      '',
+      {},
+      {capture: false},
+    ];
+    const capturing: ReadonlyArray<$FlowFixMe> = [
+      true,
+      1,
+      'capture',
+      {capture: true},
+    ];
+
+    for (const [name, sameValues, otherValues] of [
+      ['bubbling', bubbling, capturing],
+      ['capturing', capturing, bubbling],
+    ]) {
+      it(`should be read in the same way when a ${name} listener is added and removed`, () => {
+        for (const addedWith of sameValues) {
+          const eventTarget = new EventTarget();
+          const listener = createListener();
+          eventTarget.addEventListener('custom', listener, addedWith);
+
+          for (const removedWith of otherValues) {
+            eventTarget.removeEventListener('custom', listener, removedWith);
+          }
+          eventTarget.dispatchEvent(new Event('custom'));
+          expect(listener).toHaveBeenCalledTimes(1);
+
+          for (const removedWith of sameValues) {
+            eventTarget.addEventListener('custom', listener, addedWith);
+            eventTarget.removeEventListener('custom', listener, removedWith);
+            eventTarget.dispatchEvent(new Event('custom'));
+            expect(listener).toHaveBeenCalledTimes(1);
+          }
+        }
+      });
+    }
+  });
+
   describe('internal `dispatchNativeEvent`', () => {
     it('should set the `isTrusted` flag to `true`', () => {
       const eventTarget = new EventTarget();
