@@ -73,6 +73,14 @@ timing, spring, and decay drivers.
 native event payload, such as `contentOffset.y`, to a value node. This lets
 events drive the graph without a JavaScript round trip.
 
+Every event updates the connected views at once. The values of an event are
+committed to the `ShadowTree` in the next frame. While events keep coming, that
+happens at most every 100 ms, and once more when they pause. In between, layout
+queries such as `measure` return the last committed position, unless
+[animated transforms in layout queries](../../animationbackend/__docs__/AnimatedTransformsInLayoutQueries.md)
+are enabled. The beginning of a touch commits the values at once, because
+`Pressable` then measures its view.
+
 ### Applying props
 
 Native Animated supports two prop-application paths:
