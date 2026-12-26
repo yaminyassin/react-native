@@ -786,9 +786,10 @@ describe('<FlatList>', () => {
         });
       });
 
-      describe('when content above the items changes its height', () => {
+      describe('when content above the items changes', () => {
         const DATA = Array.from({length: 200}, (_, i) => ({key: String(i)}));
 
+        let flatListRef = createRef<FlatList<{key: string}>>();
         let headerRef = createRef<ResizableViewInstance>();
         let keyExtractor = jest.fn((item: {key: string}) => item.key);
         let root: Fantom.Root;
@@ -800,19 +801,12 @@ describe('<FlatList>', () => {
           Fantom.flushAllNativeEvents();
         }
 
-        beforeEach(() => {
-          const flatListRef = createRef<FlatList<{key: string}>>();
-          headerRef = createRef();
-          keyExtractor = jest.fn(item => item.key);
-          viewableKeys = [];
-          // The list also looks for viewable items in a timer.
-          timers = Fantom.installTimerMock();
-          root = Fantom.createRoot({viewportWidth: 400, viewportHeight: 200});
+        function render(data: Array<{key: string}>) {
           Fantom.runTask(() => {
             root.render(
               <FlatList
                 ref={flatListRef}
-                data={DATA}
+                data={data}
                 initialNumToRender={DATA.length}
                 keyExtractor={keyExtractor}
                 renderItem={() => <View style={{height: 20}} />}
@@ -824,6 +818,18 @@ describe('<FlatList>', () => {
               />,
             );
           });
+          Fantom.flushAllNativeEvents();
+        }
+
+        beforeEach(() => {
+          flatListRef = createRef();
+          headerRef = createRef();
+          keyExtractor = jest.fn(item => item.key);
+          viewableKeys = [];
+          // The list also looks for viewable items in a timer.
+          timers = Fantom.installTimerMock();
+          root = Fantom.createRoot({viewportWidth: 400, viewportHeight: 200});
+          render(DATA);
           Fantom.scrollTo(
             nullthrows(nullthrows(flatListRef.current).getNativeScrollRef()),
             {x: 0, y: 2005},
@@ -858,6 +864,27 @@ describe('<FlatList>', () => {
 
           // It would be more than 20,000 with a search for each item.
           expect(keyExtractor.mock.calls.length).toBeLessThan(5000);
+        });
+
+        it('reports the items that an inserted item moves into and out of the viewport', () => {
+          render([{key: 'new'}, ...DATA]);
+          expect(viewableKeys).toEqual(
+            DATA.slice(94, 104).map(item => item.key),
+          );
+
+          render(DATA);
+          expect(viewableKeys).toEqual(
+            DATA.slice(95, 105).map(item => item.key),
+          );
+        });
+
+        it('does not look for viewable items after the layout of each item that an inserted item moves', () => {
+          keyExtractor.mockClear();
+
+          render([{key: 'new'}, ...DATA]);
+
+          // It would be more than 20,000 with a search for each item.
+          expect(keyExtractor.mock.calls.length).toBeLessThan(8000);
         });
       });
     });
