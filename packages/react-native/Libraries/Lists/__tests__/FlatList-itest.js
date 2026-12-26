@@ -15,7 +15,7 @@ import type {FlatListProps} from 'react-native';
 import * as Fantom from '@react-native/fantom';
 import nullthrows from 'nullthrows';
 import * as React from 'react';
-import {createRef} from 'react';
+import {createRef, useImperativeHandle, useState} from 'react';
 import {FlatList, Text, View} from 'react-native';
 
 function testPropPropagatedToMountingLayer<TValue>({
@@ -72,6 +72,15 @@ function testPropPropagatedToMountingLayer<TValue>({
       );
     });
   });
+}
+
+type ResizableViewInstance = Readonly<{setHeight: (height: number) => void}>;
+
+// Changes its height without a render of its parent.
+component ResizableView(ref: React.RefSetter<ResizableViewInstance>) {
+  const [height, setHeight] = useState(100);
+  useImperativeHandle(ref, () => ({setHeight}), []);
+  return <View style={{height}} />;
 }
 
 describe('<FlatList>', () => {
@@ -732,6 +741,123 @@ describe('<FlatList>', () => {
           Fantom.scrollTo(scrollView, {x: 0, y: 100});
 
           expect(onViewableItemsChanged).toHaveBeenCalled();
+        });
+
+        it('reports items at the next layout of any item after a drag starts', () => {
+          const root = Fantom.createRoot({
+            viewportWidth: 400,
+            viewportHeight: 200,
+          });
+          const onViewableItemsChanged = jest.fn();
+          const flatListRef = createRef<FlatList<{key: string}>>();
+          const lastItemRef = createRef<ResizableViewInstance>();
+          Fantom.runTask(() => {
+            root.render(
+              <FlatList
+                ref={flatListRef}
+                data={Array.from({length: 5}, (_, i) => ({key: String(i)}))}
+                renderItem={({index}) => (
+                  <ResizableView ref={index === 4 ? lastItemRef : null} />
+                )}
+                viewabilityConfig={{
+                  itemVisiblePercentThreshold: 50,
+                  waitForInteraction: true,
+                }}
+                onViewableItemsChanged={onViewableItemsChanged}
+              />,
+            );
+          });
+          Fantom.dispatchNativeEvent(
+            nullthrows(nullthrows(flatListRef.current).getNativeScrollRef()),
+            'scrollBeginDrag',
+            {contentOffset: {x: 0, y: 0}},
+          );
+
+          // The last item stays below the viewport.
+          Fantom.runTask(() => nullthrows(lastItemRef.current).setHeight(200));
+          Fantom.flushAllNativeEvents();
+
+          expect(onViewableItemsChanged).toHaveBeenCalledTimes(1);
+          expect(
+            onViewableItemsChanged.mock.calls[0][0].viewableItems.map(
+              (item: {key: string, ...}) => item.key,
+            ),
+          ).toEqual(['0', '1']);
+        });
+      });
+
+      describe('when content above the items changes its height', () => {
+        const DATA = Array.from({length: 200}, (_, i) => ({key: String(i)}));
+
+        let headerRef = createRef<ResizableViewInstance>();
+        let keyExtractor = jest.fn((item: {key: string}) => item.key);
+        let root: Fantom.Root;
+        let timers: Fantom.TimerMock;
+        let viewableKeys: Array<string> = [];
+
+        function setHeaderHeight(height: number) {
+          Fantom.runTask(() => nullthrows(headerRef.current).setHeight(height));
+          Fantom.flushAllNativeEvents();
+        }
+
+        beforeEach(() => {
+          const flatListRef = createRef<FlatList<{key: string}>>();
+          headerRef = createRef();
+          keyExtractor = jest.fn(item => item.key);
+          viewableKeys = [];
+          // The list also looks for viewable items in a timer.
+          timers = Fantom.installTimerMock();
+          root = Fantom.createRoot({viewportWidth: 400, viewportHeight: 200});
+          Fantom.runTask(() => {
+            root.render(
+              <FlatList
+                ref={flatListRef}
+                data={DATA}
+                initialNumToRender={DATA.length}
+                keyExtractor={keyExtractor}
+                renderItem={() => <View style={{height: 20}} />}
+                ListHeaderComponent={<ResizableView ref={headerRef} />}
+                viewabilityConfig={{itemVisiblePercentThreshold: 50}}
+                onViewableItemsChanged={({viewableItems}) => {
+                  viewableKeys = viewableItems.map(item => item.key);
+                }}
+              />,
+            );
+          });
+          Fantom.scrollTo(
+            nullthrows(nullthrows(flatListRef.current).getNativeScrollRef()),
+            {x: 0, y: 2005},
+          );
+        });
+
+        afterEach(() => {
+          timers.uninstall();
+          root.destroy();
+        });
+
+        it('reports the items that move into and out of the viewport', () => {
+          expect(viewableKeys).toEqual(
+            DATA.slice(95, 105).map(item => item.key),
+          );
+
+          setHeaderHeight(200);
+          expect(viewableKeys).toEqual(
+            DATA.slice(90, 100).map(item => item.key),
+          );
+
+          setHeaderHeight(100);
+          expect(viewableKeys).toEqual(
+            DATA.slice(95, 105).map(item => item.key),
+          );
+        });
+
+        it('does not look for viewable items after the layout of each item outside of the viewport', () => {
+          keyExtractor.mockClear();
+
+          setHeaderHeight(200);
+
+          // It would be more than 20,000 with a search for each item.
+          expect(keyExtractor.mock.calls.length).toBeLessThan(5000);
         });
       });
     });

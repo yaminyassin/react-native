@@ -242,6 +242,18 @@ export default class ListMetricsAggregator {
   }
 
   /**
+   * Returns the metrics from the last layout of a cell, no matter at which
+   * index it was then
+   */
+  __getMeasuredCellMetrics(
+    cellKey: string,
+    orientation: ListOrientation,
+  ): ?CellMetrics {
+    this._invalidateIfOrientationChanged(orientation);
+    return this._cellMetrics.get(cellKey);
+  }
+
+  /**
    * Gets an approximate offset to an item at a given index. Supports
    * fractional indices.
    */
