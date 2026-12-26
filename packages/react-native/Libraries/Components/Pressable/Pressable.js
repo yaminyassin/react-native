@@ -14,6 +14,7 @@ import type {
   GestureResponderEvent,
   LayoutChangeEvent,
   MouseEvent,
+  PointerEvent,
 } from '../../Types/CoreEventTypes';
 import type {ViewProps} from '../View/ViewPropTypes';
 
@@ -367,7 +368,33 @@ function Pressable({
     ],
   );
 
-  const eventHandlers = usePressability(config);
+  let eventHandlers = usePressability(config);
+  const {onPointerEnter, onPointerLeave} = restProps;
+  if (
+    eventHandlers?.onPointerEnter != null &&
+    (onPointerEnter != null || onPointerLeave != null)
+  ) {
+    // It can hear hovering through these events. The app hears them all the same,
+    // and an error of the app does not end the event for both.
+    const hoverHandlers = eventHandlers;
+    eventHandlers = {
+      ...hoverHandlers,
+      onPointerEnter(event: PointerEvent): void {
+        try {
+          onPointerEnter?.(event);
+        } finally {
+          hoverHandlers.onPointerEnter?.(event);
+        }
+      },
+      onPointerLeave(event: PointerEvent): void {
+        try {
+          onPointerLeave?.(event);
+        } finally {
+          hoverHandlers.onPointerLeave?.(event);
+        }
+      },
+    };
+  }
 
   return (
     <View
