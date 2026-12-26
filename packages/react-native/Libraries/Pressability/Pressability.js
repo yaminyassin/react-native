@@ -950,14 +950,17 @@ const getTouchFromPressEvent = (event: GestureResponderEvent) => {
 
 function convertPointerEventToMouseEvent(input: PointerEvent): MouseEvent {
   const {clientX, clientY} = input.nativeEvent;
-  return {
-    ...input,
+  // A copy with `...input` would lose what an event inherits from its class,
+  // like `currentTarget`.
+  return Object.create(input, {
     nativeEvent: {
-      clientX,
-      clientY,
-      pageX: clientX,
-      pageY: clientY,
-      timestamp: input.timeStamp,
+      value: {
+        clientX,
+        clientY,
+        pageX: clientX,
+        pageY: clientY,
+        timestamp: input.timeStamp,
+      },
     },
-  };
+  });
 }
