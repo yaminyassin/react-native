@@ -98,6 +98,7 @@ public class NetworkingModule(
   private val requestBodyHandlers: MutableList<RequestBodyHandler> = ArrayList()
   private val uriHandlers: MutableList<UriHandler> = ArrayList()
   private val responseHandlers: MutableList<ResponseHandler> = ArrayList()
+  private var requestLimiter: Http2RequestLimiter? = null
   private var shuttingDown = false
 
   init {
@@ -141,7 +142,9 @@ public class NetworkingModule(
   /** @param context the ReactContext of the application */
   public constructor(
       context: ReactApplicationContext,
-  ) : this(context, null, OkHttpClientProvider.createClient(context.applicationContext), null)
+  ) : this(context, null, OkHttpClientProvider.createClient(context.applicationContext), null) {
+    createRequestLimiter()
+  }
 
   /**
    * @param context the ReactContext of the application
@@ -156,7 +159,9 @@ public class NetworkingModule(
       null,
       OkHttpClientProvider.createClient(context.applicationContext),
       networkInterceptorCreators,
-  )
+  ) {
+    createRequestLimiter()
+  }
 
   /**
    * @param context the ReactContext of the application
@@ -173,13 +178,23 @@ public class NetworkingModule(
       defaultUserAgent,
       OkHttpClientProvider.createClient(context.applicationContext),
       null,
-  )
+  ) {
+    createRequestLimiter()
+  }
 
   @Deprecated(
       """To be removed in a future release. See
         https://github.com/facebook/react-native/pull/37798#pullrequestreview-1518338914""",
   )
   public interface CustomClientBuilder : com.facebook.react.modules.network.CustomClientBuilder
+
+  private fun createRequestLimiter() {
+    // A client from an app's factory stays as it is. Its dispatcher can have limits chosen by the
+    // app, or be shared with the app's native code.
+    if (OkHttpClientProvider.factory == null) {
+      requestLimiter = Http2RequestLimiter(client.dispatcher())
+    }
+  }
 
   override fun initialize() {
     cookieJarContainer?.setCookieJar(CookieHandlerCookieJar(cookieHandler))
@@ -420,6 +435,11 @@ public class NetworkingModule(
       }
     }
 
+    val trackedRequest = requestLimiter?.TrackedRequest()
+    if (trackedRequest != null) {
+      clientBuilder.addNetworkInterceptor(trackedRequest)
+    }
+
     // If the current timeout does not equal the passed in timeout, we need to clone the existing
     // client and set the timeout explicitly on the clone.  This is cheap as everything else is
     // shared under the hood.
@@ -427,7 +447,7 @@ public class NetworkingModule(
     if (timeout != client.callTimeoutMillis()) {
       clientBuilder.callTimeout(timeout.toLong(), TimeUnit.MILLISECONDS)
     }
-    val client = clientBuilder.build()
+    val client = AddressFallback.install(clientBuilder.build())
 
     val requestHeaders = extractHeaders(headers, data)
     if (requestHeaders == null) {
@@ -626,8 +646,12 @@ public class NetworkingModule(
         request.body()?.contentLength() ?: 0,
     )
 
-    client
-        .newCall(request)
+    trackedRequest?.onEnqueue(request)
+    ConnectionRefresher.newCall(
+            client,
+            request,
+            requestLimiter?.defaultLimit ?: client.dispatcher().maxRequestsPerHost,
+        )
         .enqueue(
             object : Callback {
               override fun onFailure(call: Call, e: IOException) {
@@ -644,6 +668,7 @@ public class NetworkingModule(
                     errorMessage,
                     e,
                 )
+                trackedRequest?.onFailure(e)
               }
 
               @Throws(IOException::class)
@@ -793,6 +818,8 @@ public class NetworkingModule(
                       "Out of memory while processing network response",
                       null,
                   )
+                } finally {
+                  trackedRequest?.onResponse(response)
                 }
               }
             },
@@ -902,6 +929,7 @@ public class NetworkingModule(
 
   private fun cancelRequest(requestId: Int) {
     OkHttpCallUtil.cancelTag(client, requestId)
+    ConnectionRefresher.cancelTag(client, requestId)
   }
 
   @ReactMethod

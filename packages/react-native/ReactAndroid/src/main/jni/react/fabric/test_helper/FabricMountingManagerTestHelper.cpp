@@ -204,15 +204,19 @@ void FabricMountingManagerTestHelper::stopSurface(jint surfaceId) {
 void FabricMountingManagerTestHelper::preallocateView(
     jint surfaceId,
     jint tag) {
-  queuePreallocation(surfaceId, tag);
+  queuePreallocation(surfaceId, tag, JNI_FALSE);
   drainPreallocationQueue();
 }
 
 void FabricMountingManagerTestHelper::queuePreallocation(
     jint surfaceId,
-    jint tag) {
+    jint tag,
+    jboolean displayContents) {
   auto props = std::make_shared<ViewProps>();
   props->collapsable = false;
+  if (displayContents != JNI_FALSE) {
+    props->yogaStyle.setDisplay(yoga::Display::Contents);
+  }
   auto shadowNode = viewComponentDescriptor_->createShadowNode(
       {.props = props},
       viewComponentDescriptor_->createFamily(

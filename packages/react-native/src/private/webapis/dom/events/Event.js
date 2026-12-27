@@ -14,25 +14,20 @@
  */
 
 import type EventTarget from './EventTarget';
-import type {EventInitWithTimestamp} from './internals/EventInternals';
+import type {
+  EventInitWithTimestamp,
+  EventSlots,
+} from './internals/EventInternals';
 
 import {setPlatformObject} from '../../webidl/PlatformObjects';
 import setWebInterfaceToStringTag from '../../webidl/setWebInterfaceToStringTag';
 import {
-  BUBBLED_PROP_NAME_KEY,
-  CAPTURED_PROP_NAME_KEY,
-  COMPOSED_PATH_KEY,
-  CURRENT_TARGET_KEY,
   EVENT_INIT_TIMESTAMP_KEY,
-  EVENT_PHASE_KEY,
-  IN_PASSIVE_LISTENER_FLAG_KEY,
-  IS_TRUSTED_KEY,
-  STOP_IMMEDIATE_PROPAGATION_FLAG_KEY,
-  STOP_PROPAGATION_FLAG_KEY,
-  TARGET_KEY,
-  getComposedPath,
+  EVENT_SLOTS_KEY,
+  createEventSlots,
   getCurrentTarget,
   getEventPhase,
+  getEventSlots,
   getInPassiveListenerFlag,
   getIsTrusted,
   getStopPropagationFlag,
@@ -40,6 +35,7 @@ import {
   setStopImmediatePropagationFlag,
   setStopPropagationFlag,
 } from './internals/EventInternals';
+import {getEventPath} from './internals/EventTargetInternals';
 
 export interface EventInit {
   readonly bubbles?: boolean;
@@ -76,16 +72,8 @@ export default class Event {
   _defaultPrevented: boolean = false;
   _timeStamp: number;
 
-  [COMPOSED_PATH_KEY]: ReadonlyArray<EventTarget> = [];
-  [CURRENT_TARGET_KEY]: EventTarget | null = null;
-  [EVENT_PHASE_KEY]: EventPhase = Event.NONE;
-  [IN_PASSIVE_LISTENER_FLAG_KEY]: boolean = false;
-  [IS_TRUSTED_KEY]: boolean = false;
-  [STOP_IMMEDIATE_PROPAGATION_FLAG_KEY]: boolean = false;
-  [STOP_PROPAGATION_FLAG_KEY]: boolean = false;
-  [TARGET_KEY]: EventTarget | null = null;
-  [BUBBLED_PROP_NAME_KEY]: string | null | void;
-  [CAPTURED_PROP_NAME_KEY]: string | null | void;
+  // $FlowFixMe[illegal-key]
+  [EVENT_SLOTS_KEY]: EventSlots = createEventSlots();
 
   constructor(type: string, options?: ?EventInit) {
     if (arguments.length < 1) {
@@ -210,7 +198,13 @@ export default class Event {
   }
 
   composedPath(): ReadonlyArray<EventTarget> {
-    return getComposedPath(this).slice();
+    const {dispatchFlag, target} = getEventSlots(this);
+    if (!dispatchFlag || target == null) {
+      return [];
+    }
+    return this._rnIsDirect
+      ? [target]
+      : getEventPath(target).map(node => node.target);
   }
 
   preventDefault(): void {

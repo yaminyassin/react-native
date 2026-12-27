@@ -13,6 +13,7 @@
 
 #include <react/debug/react_native_assert.h>
 #include <react/renderer/animated/NativeAnimatedNodesManager.h>
+#include <utility>
 
 namespace facebook::react {
 ValueAnimatedNode::ValueAnimatedNode(
@@ -70,6 +71,12 @@ void ValueAnimatedNode::flattenOffset() noexcept {
 void ValueAnimatedNode::extractOffset() noexcept {
   offset_ += value_;
   value_ = 0;
+}
+
+bool ValueAnimatedNode::publishValue() noexcept {
+  const auto value = getValue();
+  // NaN always counts as changed, like in setRawValue().
+  return std::exchange(publishedValue_, value) != value;
 }
 
 void ValueAnimatedNode::onValueUpdate() noexcept {

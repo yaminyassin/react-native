@@ -19,6 +19,7 @@
 #include <react/renderer/uimanager/consistency/ShadowTreeRevisionProvider.h>
 #include <react/renderer/uimanager/primitives.h>
 
+#include <algorithm>
 #include <utility>
 
 namespace facebook::react {
@@ -30,6 +31,16 @@ namespace {
 // style props takes about 2.4 KB on Android (measured with heapprofd), a bit
 // less on iOS, which doesn't keep the props as `folly::dynamic`.
 constexpr size_t kCreatedShadowNodeNativeMemory = 2048;
+
+// Native memory of a child that `appendChild` had to clone, because an earlier
+// revision of the parent owns it (see `adoptYogaChild`). The clone shares its
+// props, state, family and children with the original. What is left is about
+// 1 KB for a View or an Image and 1.3 KB for a Text (on 64-bit platforms).
+constexpr size_t kClonedChildNativeMemory = 1024;
+
+// Clones are reported in groups, because a report costs about a tenth of what
+// cloning a child costs.
+constexpr size_t kClonedChildrenPerReport = 8;
 
 } // namespace
 
@@ -87,7 +98,9 @@ void UIManagerBinding::dispatchEvent(
     HighResTimeStamp eventTimestamp) const {
   TraceSection s("UIManagerBinding::dispatchEvent", "type", type);
 
-  if (eventPayload.getType() == EventPayloadType::PointerEvent) {
+  // The shared pointer events backend has processed its events already.
+  if (eventPayload.getType() == EventPayloadType::PointerEvent &&
+      uiManager_->getPointerEventsBackend() == nullptr) {
     auto pointerEvent = static_cast<const PointerEvent&>(eventPayload);
     auto dispatchCallback = [this, &runtime, eventTimestamp](
                                 const ShadowNode& targetNode,
@@ -429,18 +442,47 @@ jsi::Value UIManagerBinding::get(
         runtime,
         name,
         paramCount,
-        [uiManager, methodName, paramCount](
+        [uiManager,
+         methodName,
+         paramCount,
+         reportedClones = size_t{0},
+         unreportedClones = size_t{0}](
             jsi::Runtime& runtime,
             const jsi::Value& /*thisValue*/,
             const jsi::Value* arguments,
-            size_t count) -> jsi::Value {
+            size_t count) mutable -> jsi::Value {
           validateArgumentCount(runtime, methodName, paramCount, count);
 
-          uiManager->appendChild(
-              Bridging<std::shared_ptr<const ShadowNode>>::fromJs(
-                  runtime, arguments[0]),
-              Bridging<std::shared_ptr<const ShadowNode>>::fromJs(
-                  runtime, arguments[1]));
+          auto parent = Bridging<std::shared_ptr<const ShadowNode>>::fromJs(
+              runtime, arguments[0]);
+          auto child = Bridging<std::shared_ptr<const ShadowNode>>::fromJs(
+              runtime, arguments[1]);
+          uiManager->appendChild(parent, child);
+
+          // React appends all children of a parent in a row, so the first child
+          // means a new parent.
+          const auto& children = parent->getChildren();
+          if (children.size() == 1) {
+            reportedClones = 0;
+          }
+
+          // If the child was cloned, the parent keeps the clone alive, and the
+          // GC doesn't know about it. Without a report, a small view that
+          // updates often next to many others can fill hundreds of megabytes
+          // with clones before the JS heap itself grows enough for a GC.
+          if (!children.empty() && children.back() != child &&
+              ++unreportedClones == kClonedChildrenPerReport) {
+            // A remainder is reported with the next parent. The amount replaces
+            // the one that the parent had before. The limit only matters if
+            // somebody fills two parents in turns, and keeps the clones of one
+            // from being counted for the other.
+            reportedClones = std::min(
+                reportedClones + unreportedClones,
+                children.size() + kClonedChildrenPerReport - 1);
+            unreportedClones = 0;
+            arguments[0].getObject(runtime).setExternalMemoryPressure(
+                runtime, reportedClones * kClonedChildNativeMemory);
+          }
           return jsi::Value::undefined();
         });
   }

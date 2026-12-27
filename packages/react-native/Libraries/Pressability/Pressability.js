@@ -374,6 +374,7 @@ export default class Pressability {
   _eventHandlers: ?EventHandlers = null;
   _hoverInDelayTimeout: ?ReturnType<typeof setTimeout> = null;
   _hoverOutDelayTimeout: ?ReturnType<typeof setTimeout> = null;
+  _isHoverable: boolean = false;
   _isHovered: boolean = false;
   _longPressDelayTimeout: ?ReturnType<typeof setTimeout> = null;
   _pressDelayTimeout: ?ReturnType<typeof setTimeout> = null;
@@ -419,8 +420,14 @@ export default class Pressability {
    * Returns a set of props to spread into the interactive element.
    */
   getEventHandlers(): EventHandlers {
-    if (this._eventHandlers == null) {
-      this._eventHandlers = this._createEventHandlers();
+    return this._getEventHandlersForConfig(this._config);
+  }
+
+  _getEventHandlersForConfig(config: PressabilityConfig): EventHandlers {
+    const isHoverable = config.onHoverIn != null || config.onHoverOut != null;
+    if (this._eventHandlers == null || (isHoverable && !this._isHoverable)) {
+      this._isHoverable = isHoverable;
+      this._eventHandlers = this._createEventHandlers(config);
     }
     return this._eventHandlers;
   }
@@ -429,7 +436,7 @@ export default class Pressability {
     longPressDeactivationDistance = distance;
   }
 
-  _createEventHandlers(): EventHandlers {
+  _createEventHandlers(config: PressabilityConfig): EventHandlers {
     const focusEventHandlers = {
       onBlur: (event: BlurEvent): void => {
         const {onBlur} = this._config;
@@ -560,53 +567,57 @@ export default class Pressability {
     if (
       ReactNativeFeatureFlags.shouldPressibilityUseW3CPointerEventsForHover()
     ) {
-      const hoverPointerEvents = {
-        onPointerEnter: undefined as void | ((v: PointerEvent) => void),
-        onPointerLeave: undefined as void | ((v: PointerEvent) => void),
-      };
-      // Whether to attach these at all is necessarily decided once: their
-      // presence is what makes the host view listen for pointer enter/leave.
+      // These are only attached once there is a callback for hovering: their
+      // presence is what makes the host view listen for pointer enter/leave,
+      // and they take the place of handlers that the view already has.
       // The callbacks themselves are read from `this._config` at invocation,
       // as every other handler here does, so that `configure` is observed.
-      const configAtCreation = this._config;
-      if (configAtCreation.onHoverIn != null) {
-        hoverPointerEvents.onPointerEnter = (event: PointerEvent) => {
-          this._isHovered = true;
-          this._cancelHoverOutDelayTimeout();
-          const {onHoverIn} = this._config;
-          if (onHoverIn != null) {
-            const delayHoverIn = normalizeDelay(this._config.delayHoverIn);
-            if (delayHoverIn > 0) {
-              event.persist();
-              this._hoverInDelayTimeout = setTimeout(() => {
-                onHoverIn(convertPointerEventToMouseEvent(event));
-              }, delayHoverIn);
-            } else {
-              onHoverIn(convertPointerEventToMouseEvent(event));
-            }
-          }
-        };
-      }
-      if (configAtCreation.onHoverOut != null) {
-        hoverPointerEvents.onPointerLeave = (event: PointerEvent) => {
-          if (this._isHovered) {
-            this._isHovered = false;
-            this._cancelHoverInDelayTimeout();
-            const {onHoverOut} = this._config;
-            if (onHoverOut != null) {
-              const delayHoverOut = normalizeDelay(this._config.delayHoverOut);
-              if (delayHoverOut > 0) {
-                event.persist();
-                this._hoverOutDelayTimeout = setTimeout(() => {
-                  onHoverOut(convertPointerEventToMouseEvent(event));
-                }, delayHoverOut);
-              } else {
-                onHoverOut(convertPointerEventToMouseEvent(event));
-              }
-            }
-          }
-        };
-      }
+      const hoverPointerEvents =
+        config.onHoverIn == null && config.onHoverOut == null
+          ? null
+          : {
+              onPointerEnter: (event: PointerEvent): void => {
+                if (isPressOfFinger(event)) {
+                  return;
+                }
+                this._isHovered = true;
+                this._cancelHoverOutDelayTimeout();
+                const {onHoverIn} = this._config;
+                if (onHoverIn != null) {
+                  const delayHoverIn = normalizeDelay(
+                    this._config.delayHoverIn,
+                  );
+                  if (delayHoverIn > 0) {
+                    event.persist();
+                    this._hoverInDelayTimeout = setTimeout(() => {
+                      onHoverIn(convertPointerEventToMouseEvent(event));
+                    }, delayHoverIn);
+                  } else {
+                    onHoverIn(convertPointerEventToMouseEvent(event));
+                  }
+                }
+              },
+              onPointerLeave: (event: PointerEvent): void => {
+                if (this._isHovered) {
+                  this._isHovered = false;
+                  this._cancelHoverInDelayTimeout();
+                  const {onHoverOut} = this._config;
+                  if (onHoverOut != null) {
+                    const delayHoverOut = normalizeDelay(
+                      this._config.delayHoverOut,
+                    );
+                    if (delayHoverOut > 0) {
+                      event.persist();
+                      this._hoverOutDelayTimeout = setTimeout(() => {
+                        onHoverOut(convertPointerEventToMouseEvent(event));
+                      }, delayHoverOut);
+                    } else {
+                      onHoverOut(convertPointerEventToMouseEvent(event));
+                    }
+                  }
+                }
+              },
+            };
       // $FlowFixMe[incompatible-type] `void` is not `undefined` under experimental.ts_void
       return {
         ...focusEventHandlers,
@@ -947,16 +958,44 @@ const getTouchFromPressEvent = (event: GestureResponderEvent) => {
   return event.nativeEvent;
 };
 
+/**
+ * A finger enters a view when it touches the screen, which is no hover. The
+ * finger of a headset can enter before that.
+ */
+function isPressOfFinger(event: PointerEvent): boolean {
+  const {buttons, pointerType} = event.nativeEvent;
+  return (
+    pointerType === 'touch' &&
+    buttons !== 0 &&
+    // The events before it have a button for every finger on Android.
+    ReactNativeFeatureFlags.enableSharedPointerEventsBackend()
+  );
+}
+
 function convertPointerEventToMouseEvent(input: PointerEvent): MouseEvent {
   const {clientX, clientY} = input.nativeEvent;
-  return {
-    ...input,
+  // A copy with `...input` would lose what an event inherits from its class,
+  // like `currentTarget`.
+  return Object.create(input, {
     nativeEvent: {
-      clientX,
-      clientY,
-      pageX: clientX,
-      pageY: clientY,
-      timestamp: input.timeStamp,
+      value: {
+        clientX,
+        clientY,
+        pageX: clientX,
+        pageY: clientY,
+        timestamp: input.timeStamp,
+      },
     },
-  };
+  });
+}
+
+/**
+ * The event handlers for a render with a config that `configure` only gets when
+ * the render is committed. Not a method, because applications can use the class.
+ */
+export function getEventHandlersForRender(
+  pressability: Pressability,
+  config: PressabilityConfig,
+): EventHandlers {
+  return pressability._getEventHandlersForConfig(config);
 }

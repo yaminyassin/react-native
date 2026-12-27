@@ -21,6 +21,8 @@ import com.facebook.react.bridge.SoftAssertions
 import com.facebook.react.bridge.UiThreadUtil
 import com.facebook.react.common.annotations.VisibleForTesting
 import com.facebook.react.module.annotations.ReactModule
+import com.facebook.react.uimanager.events.EventDispatcherProvider
+import com.facebook.react.uimanager.events.FabricEventDispatcher
 
 @ReactModule(name = NativeDialogManagerAndroidSpec.NAME)
 public class DialogModule(reactContext: ReactApplicationContext?) :
@@ -64,6 +66,7 @@ public class DialogModule(reactContext: ReactApplicationContext?) :
           alertFragment.isCancelable = arguments.getBoolean(KEY_CANCELABLE)
         }
         alertFragment.show(fragmentManager, FRAGMENT_TAG)
+        cancelPresses()
       } else {
         fragmentToShow = alertFragment
       }
@@ -153,6 +156,13 @@ public class DialogModule(reactContext: ReactApplicationContext?) :
     }
 
     UiThreadUtil.runOnUiThread { fragmentManagerHelper.showNewAlert(args, actionCallback) }
+  }
+
+  /** An alert cancels what is pressed below it, like in a browser. */
+  private fun cancelPresses() {
+    val eventDispatcher =
+        (reactApplicationContext as? EventDispatcherProvider)?.getEventDispatcher()
+    (eventDispatcher as? FabricEventDispatcher)?.pointerInputHandler?.cancelPresses()
   }
 
   private val fragmentManagerHelper: FragmentManagerHelper?

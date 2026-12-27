@@ -28,9 +28,12 @@
 #include <react/renderer/graphics/ValueUnit.h>
 #include <yoga/YGEnums.h>
 #include <yoga/node/Node.h>
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 
 namespace facebook::react {
@@ -487,6 +490,63 @@ inline void fromRawValue(const PropsParserContext &context, const RawValue &valu
   }
   LOG(ERROR) << "Could not parse PointerEventsMode:" << stringValue;
   react_native_expect(false);
+}
+
+inline void fromRawValue(const PropsParserContext & /*context*/, const RawValue &value, TouchAction &result)
+{
+  result = TouchAction::Auto;
+  react_native_expect(value.hasType<std::string>());
+  if (!value.hasType<std::string>()) {
+    return;
+  }
+
+  auto stringValue = (std::string)value;
+  if (stringValue == "auto" || stringValue == "manipulation") {
+    return;
+  }
+  if (stringValue == "none") {
+    result = TouchAction::None;
+    return;
+  }
+
+  // One value of each group, in any order.
+  struct Keyword {
+    std::string_view name;
+    TouchAction value;
+    TouchAction group;
+  };
+  constexpr auto keywords = std::to_array<Keyword>({
+      {"pan-x", TouchAction::PanX, TouchAction::PanX},
+      {"pan-left", TouchAction::PanLeft, TouchAction::PanX},
+      {"pan-right", TouchAction::PanRight, TouchAction::PanX},
+      {"pan-y", TouchAction::PanY, TouchAction::PanY},
+      {"pan-up", TouchAction::PanUp, TouchAction::PanY},
+      {"pan-down", TouchAction::PanDown, TouchAction::PanY},
+      {"pinch-zoom", TouchAction::PinchZoom, TouchAction::PinchZoom},
+  });
+  auto touchAction = TouchAction::None;
+  auto isValid = true;
+  auto rest = std::string_view{stringValue};
+  while (!rest.empty()) {
+    auto length = std::min(rest.find(' '), rest.size());
+    auto name = rest.substr(0, length);
+    rest.remove_prefix(std::min(length + 1, rest.size()));
+    if (name.empty()) {
+      continue;
+    }
+    auto keyword = std::ranges::find(keywords, name, &Keyword::name);
+    if (keyword == keywords.end() || (touchAction & keyword->group) != TouchAction::None) {
+      isValid = false;
+      break;
+    }
+    touchAction = touchAction | keyword->value;
+  }
+  if (!isValid || touchAction == TouchAction::None) {
+    LOG(ERROR) << "Could not parse TouchAction:" << stringValue;
+    react_native_expect(false);
+    return;
+  }
+  result = touchAction;
 }
 
 inline std::string toString(PointerEventsMode value)

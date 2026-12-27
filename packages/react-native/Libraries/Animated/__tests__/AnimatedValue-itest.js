@@ -13,7 +13,11 @@ import '@react-native/fantom/src/setUpDefaultReactNativeEnvironment';
 
 import NativeAnimatedHelper from '../../../src/private/animated/NativeAnimatedHelper';
 import * as ReactNativeFeatureFlags from '../../../src/private/featureflags/ReactNativeFeatureFlags';
+import {setAnimationTimeProvider} from '../AnimationTimingUtils';
 import AnimatedValue from '../nodes/AnimatedValue';
+import {DRIVERS} from './AnimatedFantomTestUtils';
+import * as Fantom from '@react-native/fantom';
+import {Animated} from 'react-native';
 
 describe('AnimatedValue', () => {
   function createNativeAnimatedValue(): AnimatedValue {
@@ -113,6 +117,51 @@ describe('AnimatedValue', () => {
       expect(callbackA).toBeCalledTimes(1);
     }
     expect(callbackB).toBeCalledTimes(1);
+  });
+
+  describe('when the end callback of a stopped animation starts another one', () => {
+    let timers: ?Fantom.TimerMock;
+
+    beforeEach(() => {
+      setAnimationTimeProvider(() => 0);
+      timers = Fantom.installTimerMock();
+    });
+
+    afterEach(() => {
+      // The native driver reports stopped animations in a later task.
+      Fantom.runWorkLoop();
+      timers?.uninstall();
+      timers = null;
+      setAnimationTimeProvider(null);
+    });
+
+    for (const {name: driverName, useNativeDriver} of DRIVERS) {
+      for (const {name, stop} of [
+        {
+          name: 'stopAnimation()',
+          stop: (value: AnimatedValue) => value.stopAnimation(),
+        },
+        {
+          name: 'setValue()',
+          stop: (value: AnimatedValue) => value.setValue(7),
+        },
+      ]) {
+        it(`can still be stopped after ${name} on the ${driverName}`, () => {
+          const value = new AnimatedValue(0);
+          const onNextEnd = jest.fn();
+          const animate = (toValue: number) =>
+            Animated.timing(value, {toValue, duration: 100, useNativeDriver});
+          Fantom.runTask(() => {
+            animate(100).start(() => animate(50).start(onNextEnd));
+          });
+          Fantom.runTask(() => stop(value));
+
+          Fantom.runTask(() => value.stopAnimation());
+
+          expect(onNextEnd).toHaveBeenCalledTimes(1);
+        });
+      }
+    }
   });
 
   describe('when NativeAnimatedHelper.API.startListeningToAnimatedNodeValue is called', () => {

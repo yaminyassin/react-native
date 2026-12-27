@@ -32,6 +32,7 @@ import com.facebook.proguard.annotations.DoNotStrip
 import com.facebook.react.common.annotations.UnstableReactNativeAPI
 import com.facebook.react.internal.featureflags.ReactNativeFeatureFlags
 import com.facebook.react.uimanager.BackgroundStyleApplicator
+import com.facebook.react.uimanager.ContentCaptureNodes
 import com.facebook.react.uimanager.ReactCompoundView
 import com.facebook.react.uimanager.RootView
 import com.facebook.react.uimanager.style.Overflow
@@ -105,6 +106,17 @@ internal class PreparedLayoutTextView(context: Context) : ViewGroup(context), Re
     // `Ellipsizer` exposing only the on-screen (truncated) string to accessibility and the view
     // hierarchy; internal rendering/hit-testing continues to use `layout.text` directly.
     @DoNotStrip get() = preparedLayout?.sourceText
+
+  override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+    if (
+        ContentCaptureNodes.isTextRequest(this, info) &&
+            ViewCompat.getAccessibilityDelegate(this) is ReactTextViewAccessibilityDelegate
+    ) {
+      info.text = text
+    } else {
+      super.onInitializeAccessibilityNodeInfo(info)
+    }
+  }
 
   override fun addExtraDataToAccessibilityNodeInfo(
       info: AccessibilityNodeInfo,

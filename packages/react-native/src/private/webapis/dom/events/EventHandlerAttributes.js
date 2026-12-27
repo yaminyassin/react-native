@@ -40,13 +40,15 @@
  * ```
  */
 
+import type Event from './Event';
 import type EventTarget from './EventTarget';
 import type {EventCallback} from './EventTarget';
 
-type EventHandler = Readonly<{
-  handleEvent: EventCallback,
-}>;
-type EventHandlerAttributeMap = Map<string, EventHandler | null>;
+type EventHandler = {
+  callback: EventCallback,
+  readonly handleEvent: EventCallback,
+};
+type EventHandlerAttributeMap = Map<string, EventHandler>;
 
 const EVENT_HANDLER_CONTENT_ATTRIBUTE_MAP_KEY = Symbol(
   'eventHandlerAttributeMap',
@@ -77,8 +79,7 @@ export function getEventHandlerAttribute(
   target: EventTarget,
   type: string,
 ): EventCallback | null {
-  const listener = getEventHandlerAttributeMap(target)?.get(type);
-  return listener != null ? listener.handleEvent : null;
+  return getEventHandlerAttributeMap(target)?.get(type)?.callback ?? null;
 }
 
 /**
@@ -93,22 +94,34 @@ export function setEventHandlerAttribute(
   callback: ?EventCallback,
 ): void {
   let map = getEventHandlerAttributeMap(target);
-  if (map != null) {
-    const currentListener = map.get(type);
-    if (currentListener) {
-      target.removeEventListener(type, currentListener);
-      map.delete(type);
-    }
-  }
+  const currentListener = map?.get(type);
 
   if (
     callback != null &&
     (typeof callback === 'function' || typeof callback === 'object')
   ) {
+    if (currentListener != null) {
+      // It keeps its place among the other listeners.
+      currentListener.callback = callback;
+      return;
+    }
+
     // Register the listener as a different object in the target so it
     // occupies its own slot and cannot be removed via `removeEventListener`.
-    const listener = {
-      handleEvent: callback,
+    const listener: EventHandler = {
+      callback,
+      // https://html.spec.whatwg.org/multipage/webappapis.html#the-event-handler-processing-algorithm
+      handleEvent(event: Event) {
+        const currentCallback = listener.callback;
+        // $FlowExpectedError[incompatible-type] A callback can return a value.
+        const result: unknown =
+          typeof currentCallback === 'function'
+            ? currentCallback.call(target, event)
+            : null;
+        if (result === false) {
+          event.preventDefault();
+        }
+      },
     };
 
     try {
@@ -122,6 +135,9 @@ export function setEventHandlerAttribute(
     } catch {
       // Assigning incorrect listener does not throw in setters.
     }
+  } else if (map != null && currentListener != null) {
+    target.removeEventListener(type, currentListener);
+    map.delete(type);
   }
 
   if (map != null && map.size === 0) {

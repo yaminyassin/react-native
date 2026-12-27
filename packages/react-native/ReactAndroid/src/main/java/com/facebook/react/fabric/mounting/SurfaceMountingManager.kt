@@ -1218,6 +1218,22 @@ internal constructor(
     return viewState?.eventEmitter
   }
 
+  /**
+   * Returns the event emitter of a view, or of a part of its text.
+   *
+   * @return null when the view is not one of this surface. A library can add some, and give them
+   *   the identifiers of other views.
+   */
+  @UiThread
+  internal fun getEventEmitter(view: View, reactTag: Int): EventEmitterWrapper? {
+    val viewState = getNullableViewState(view.id)
+    return when {
+      viewState?.view !== view -> null
+      reactTag == view.id -> viewState.eventEmitter
+      else -> getEventEmitter(reactTag)
+    }
+  }
+
   @UiThread
   public fun getView(reactTag: Int): View {
     val state = getNullableViewState(reactTag)

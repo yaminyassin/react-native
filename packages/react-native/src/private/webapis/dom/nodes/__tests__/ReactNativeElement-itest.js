@@ -17,6 +17,10 @@ import type {HostInstance} from 'react-native';
 import ensureInstance from '../../../../__tests__/utilities/ensureInstance';
 import TextInputState from '../../../../../../Libraries/Components/TextInput/TextInputState';
 import {NativeVirtualText} from '../../../../../../Libraries/Text/TextNativeComponent';
+import ReadOnlyCharacterData from '../ReadOnlyCharacterData';
+import ReadOnlyElement from '../ReadOnlyElement';
+import ReadOnlyNode from '../ReadOnlyNode';
+import NativeDOM from '../specs/NativeDOM';
 import * as Fantom from '@react-native/fantom';
 import nullthrows from 'nullthrows';
 import * as React from 'react';
@@ -424,6 +428,156 @@ describe('ReactNativeElement', () => {
       });
     });
 
+    describe('sibling and child getters', () => {
+      const originalGetChildNodes = NativeDOM.getChildNodes;
+      const originalGetRelatedNode = NativeDOM.getRelatedNode;
+
+      afterEach(() => {
+        // $FlowExpectedError[cannot-write]
+        NativeDOM.getChildNodes = originalGetChildNodes;
+        // $FlowExpectedError[cannot-write]
+        NativeDOM.getRelatedNode = originalGetRelatedNode;
+      });
+
+      function getNodesFromSiblings(node: ReadOnlyNode): Array<ReadOnlyNode> {
+        const nodes: Array<ReadOnlyNode> = [];
+        for (let child = node.firstChild; child; child = child.nextSibling) {
+          nodes.push(child);
+        }
+        return nodes;
+      }
+
+      function expectGettersToMatchChildNodes(node: ReadOnlyNode): number {
+        // Before accessing `childNodes`, which creates all public instances.
+        const nodesFromSiblings = getNodesFromSiblings(node);
+        const nodes = [...node.childNodes];
+        const isElement = (child: ReadOnlyNode) =>
+          child instanceof ReadOnlyElement;
+
+        expect(nodesFromSiblings.length).toBe(nodes.length);
+        expect(node.hasChildNodes()).toBe(nodes.length > 0);
+        expect(node.firstChild).toBe(nodes[0] ?? null);
+        expect(node.lastChild).toBe(nodes[nodes.length - 1] ?? null);
+        if (node instanceof ReadOnlyElement) {
+          const elements = nodes.filter(isElement);
+          expect(node.childElementCount).toBe(elements.length);
+          expect(node.firstElementChild).toBe(elements[0] ?? null);
+          expect(node.lastElementChild).toBe(
+            elements[elements.length - 1] ?? null,
+          );
+        }
+
+        let count = nodes.length;
+        nodes.forEach((child, i) => {
+          const before = nodes.slice(0, i).reverse();
+          const after = nodes.slice(i + 1);
+          expect(nodesFromSiblings[i]).toBe(child);
+          expect(child.previousSibling).toBe(before[0] ?? null);
+          expect(child.nextSibling).toBe(after[0] ?? null);
+          if (
+            child instanceof ReadOnlyElement ||
+            child instanceof ReadOnlyCharacterData
+          ) {
+            expect(child.previousElementSibling).toBe(
+              before.find(isElement) ?? null,
+            );
+            expect(child.nextElementSibling).toBe(
+              after.find(isElement) ?? null,
+            );
+          }
+          count += expectGettersToMatchChildNodes(child);
+        });
+        return count;
+      }
+
+      function renderMixedTree(): ReadOnlyNode {
+        const ref = createRef<HostInstance>();
+        const root = Fantom.createRoot();
+        Fantom.runTask(() => {
+          root.render(
+            <>
+              <View ref={ref}>
+                <View />
+                <View style={{display: 'contents'}}>
+                  <View />
+                  <View />
+                </View>
+                <NativeText>
+                  {'A'}
+                  {'B'}
+                  <NativeText>C</NativeText>
+                  {'D'}
+                  {'E'}
+                  <View />
+                  {'F'}
+                </NativeText>
+                <NativeText>
+                  {'only'}
+                  {'text'}
+                </NativeText>
+                <View style={{display: 'none'}} />
+                <Modal>
+                  <View />
+                  <View />
+                </Modal>
+                <ScrollView>
+                  <View />
+                </ScrollView>
+              </View>
+              <View />
+            </>,
+          );
+        });
+        return nullthrows(nullthrows(ref.current).ownerDocument);
+      }
+
+      it('match `childNodes` in a tree with different types of nodes', () => {
+        expect(
+          expectGettersToMatchChildNodes(renderMixedTree()),
+        ).toBeGreaterThan(25);
+      });
+
+      it('match `childNodes` when the native module does not provide `getRelatedNode`', () => {
+        // $FlowExpectedError[cannot-write]
+        NativeDOM.getRelatedNode = undefined;
+        expect(
+          expectGettersToMatchChildNodes(renderMixedTree()),
+        ).toBeGreaterThan(25);
+      });
+
+      it('do not create the list of all children', () => {
+        const parentRef = createRef<HostInstance>();
+        const childRef = createRef<HostInstance>();
+        const root = Fantom.createRoot();
+        Fantom.runTask(() => {
+          root.render(
+            <View ref={parentRef}>
+              <View />
+              <View ref={childRef} />
+              <View />
+            </View>,
+          );
+        });
+        const parent = nullthrows(parentRef.current);
+        const child = nullthrows(childRef.current);
+
+        let calls = 0;
+        // $FlowExpectedError[cannot-write]
+        NativeDOM.getChildNodes = nativeNodeReference => {
+          calls++;
+          return originalGetChildNodes(nativeNodeReference);
+        };
+
+        expect(parent.firstChild?.nextSibling).toBe(child);
+        expect(parent.lastChild?.previousSibling).toBe(child);
+        expect(parent.firstElementChild?.nextElementSibling).toBe(child);
+        expect(parent.lastElementChild?.previousElementSibling).toBe(child);
+        expect(parent.hasChildNodes()).toBe(true);
+        expect(child.hasChildNodes()).toBe(false);
+        expect(calls).toBe(0);
+      });
+    });
+
     describe('compareDocumentPosition / contains', () => {
       it('handles containment, order and connection', () => {
         const parentRef = createRef<HostInstance>();
@@ -456,6 +610,8 @@ describe('ReactNativeElement', () => {
         // Node/self
         expect(parentNode.compareDocumentPosition(parentNode)).toBe(0);
         expect(parentNode.contains(parentNode)).toBe(true);
+        // Nothing, like the `relatedTarget` of an event that left the app
+        expect(parentNode.contains(null)).toBe(false);
         // Parent/child
         expect(parentNode.compareDocumentPosition(childNodeA)).toBe(
           Node.DOCUMENT_POSITION_CONTAINED_BY |

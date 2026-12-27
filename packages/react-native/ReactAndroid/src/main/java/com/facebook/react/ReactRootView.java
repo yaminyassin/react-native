@@ -50,7 +50,6 @@ import com.facebook.react.bridge.WritableMap;
 import com.facebook.react.bridge.WritableNativeMap;
 import com.facebook.react.common.annotations.VisibleForTesting;
 import com.facebook.react.common.annotations.internal.LegacyArchitecture;
-import com.facebook.react.config.ReactFeatureFlags;
 import com.facebook.react.internal.featureflags.ReactNativeFeatureFlags;
 import com.facebook.react.modules.appregistry.AppRegistry;
 import com.facebook.react.modules.deviceinfo.DeviceInfoModule;
@@ -243,7 +242,7 @@ public class ReactRootView extends FrameLayout implements RootView, ReactRoot {
       FLog.w(TAG, "Unable to dispatch touch to JS before the dispatcher is available");
       return false;
     }
-    if (ReactFeatureFlags.dispatchPointerEvents && mJSPointerDispatcher == null) {
+    if (JSPointerDispatcher.Companion.isEnabled() && mJSPointerDispatcher == null) {
       FLog.w(TAG, "Unable to dispatch pointer events to JS before the dispatcher is available");
       return false;
     }
@@ -397,7 +396,7 @@ public class ReactRootView extends FrameLayout implements RootView, ReactRoot {
       return;
     }
     if (mJSPointerDispatcher == null) {
-      if (!ReactFeatureFlags.dispatchPointerEvents) {
+      if (!JSPointerDispatcher.Companion.isEnabled()) {
         return;
       }
       FLog.w(TAG, "Unable to dispatch pointer events to JS before the dispatcher is available");
@@ -701,7 +700,7 @@ public class ReactRootView extends FrameLayout implements RootView, ReactRoot {
     // Note that this callback was invoked from within the UI thread.
     mJSTouchDispatcher = new JSTouchDispatcher(this);
 
-    if (ReactFeatureFlags.dispatchPointerEvents) {
+    if (JSPointerDispatcher.Companion.isEnabled()) {
       mJSPointerDispatcher = new JSPointerDispatcher(this);
     }
 

@@ -32,13 +32,8 @@ import setWebInterfaceToStringTag from '../../webidl/setWebInterfaceToStringTag'
 import withIllegalConstructor, {
   getInternalConstructor,
 } from '../../webidl/withIllegalConstructor';
-import {
-  getBubbledPropName,
-  getCapturedPropName,
-} from '../events/internals/EventInternals';
 import {EVENT_TARGET_GET_DECLARATIVE_LISTENER_KEY} from '../events/internals/EventTargetInternals';
 import {
-  getCurrentProps,
   getNativeElementReference,
   getPublicInstanceFromInstanceHandle,
   setInstanceHandle,
@@ -290,32 +285,33 @@ class ReactNativeElement extends ReadOnlyElementBase {
   // listeners, allowing prop-based handlers to be resolved at dispatch time
   // without registering them via addEventListener during commit.
   //
-  // Fast path: when `event` is a `LegacySyntheticEvent` (always the case for
-  // events created by `dispatchNativeEvent`), the React prop names have been
-  // pre-resolved on the event during construction. Reading them directly
-  // avoids the `getEventTypePropName(eventType, isCapture)` hash lookup per
-  // ancestor per phase.
+  // Fast path: when `event` was created by `dispatchNativeEvent`, the React prop
+  // names have been pre-resolved. That avoids the `getEventTypePropName` hash
+  // lookup per ancestor per phase.
   // $FlowFixMe[illegal-key]
   [EVENT_TARGET_GET_DECLARATIVE_LISTENER_KEY](
+    target: ReactNativeElement,
     event: Event,
     isCapture: boolean,
+    propName: string | null | void,
   ): ((event: Event) => void) | null {
-    const currentProps = getCurrentProps(this);
+    // The same as `getCurrentProps(target)`, without the function call.
+    const currentProps =
+      // $FlowExpectedError[incompatible-use] instanceHandle is opaque
+      target.__internalInstanceHandle?.stateNode?.canonical?.currentProps;
     if (currentProps == null) {
       return null;
     }
-    let propName = isCapture
-      ? getCapturedPropName(event)
-      : getBubbledPropName(event);
-    if (propName === undefined) {
-      // The event wasn't created via `dispatchNativeEvent` (e.g.,
-      // user-dispatched). Fall back to the mapping table.
-      propName = getEventTypePropName(event.type, isCapture);
-    }
-    if (propName == null) {
+    const name =
+      propName === undefined
+        ? // The event wasn't created via `dispatchNativeEvent` (e.g.,
+          // user-dispatched). Fall back to the mapping table.
+          getEventTypePropName(event.type, isCapture)
+        : propName;
+    if (name === null) {
       return null;
     }
-    const handler = currentProps[propName];
+    const handler = currentProps[name];
     return typeof handler === 'function' ? handler : null;
   }
 }
@@ -391,6 +387,16 @@ if (!ReactNativeFeatureFlags.enableImperativeEvents()) {
       configurable: true,
     });
   }
+} else if (ReactNativeFeatureFlags.enableSharedPointerEventsBackend()) {
+  require('../../pointerevents/internals/PointerEventHandlerAttributes').installPointerEventHandlerAttributes(
+    ReactNativeElement.prototype,
+  );
+}
+
+if (ReactNativeFeatureFlags.enableSharedPointerEventsBackend()) {
+  require('../../pointerevents/internals/PointerCaptureMethods').installPointerCaptureMethods(
+    ReactNativeElement.prototype,
+  );
 }
 
 setWebInterfaceToStringTag(ReactNativeElement.prototype, 'HTMLElement');

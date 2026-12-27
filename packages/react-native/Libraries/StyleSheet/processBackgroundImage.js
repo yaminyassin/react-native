@@ -19,6 +19,7 @@ import type {
   RadialGradientSize,
 } from './StyleSheetTypes';
 
+import deepFreezeAndThrowOnMutationInDev from '../Utilities/deepFreezeAndThrowOnMutationInDev';
 import processBackgroundPosition from './processBackgroundPosition';
 
 const resolveAssetSource = require('../Image/resolveAssetSource').default;
@@ -113,6 +114,15 @@ type ParsedBackgroundImageValue =
   | ConicGradientBackgroundImage
   | URLBackgroundImage;
 
+// Apps show few different gradients in many views, so parsed strings are kept.
+// Long strings are left out, because they are mostly data uris.
+const MAX_CACHED_STRINGS = 256;
+const MAX_CACHED_STRING_LENGTH = 1024;
+const cachedStrings: Map<
+  string,
+  ReadonlyArray<ParsedBackgroundImageValue>,
+> = new Map();
+
 /**
  * With native CSS parsing, native code parses `backgroundImage` but cannot
  * resolve a `require()` asset, so this resolves only those.
@@ -161,9 +171,7 @@ export default function processBackgroundImage(
   }
 
   if (typeof backgroundImage === 'string') {
-    result = parseBackgroundImageCSSString(
-      backgroundImage.replace(NEWLINE_REGEX, ' '),
-    );
+    result = processBackgroundImageString(backgroundImage);
   } else if (Array.isArray(backgroundImage)) {
     for (const bgImage of backgroundImage) {
       if (bgImage.type === 'url') {
@@ -294,6 +302,30 @@ export default function processBackgroundImage(
     }
   }
 
+  return result;
+}
+
+function processBackgroundImageString(
+  backgroundImage: string,
+): ReadonlyArray<ParsedBackgroundImageValue> {
+  const cachedResult = cachedStrings.get(backgroundImage);
+  if (cachedResult !== undefined) {
+    return cachedResult;
+  }
+  const result = parseBackgroundImageCSSString(
+    backgroundImage.replace(NEWLINE_REGEX, ' '),
+  );
+  if (backgroundImage.length <= MAX_CACHED_STRING_LENGTH) {
+    // Starting over costs less than looking for the oldest string. That matters
+    // for a gradient that changes in every frame.
+    if (cachedStrings.size >= MAX_CACHED_STRINGS) {
+      cachedStrings.clear();
+    }
+    // All views with this string share the result.
+    // $FlowFixMe[incompatible-type] The function also takes read-only arrays.
+    deepFreezeAndThrowOnMutationInDev(result);
+    cachedStrings.set(backgroundImage, result);
+  }
   return result;
 }
 
@@ -1169,7 +1201,7 @@ function getPositionFromCSSValue(position: string) {
 
 function splitGradients(input: string) {
   const result = [];
-  let current = '';
+  let start = 0;
   let depth = 0;
   // Like the native tokenizer, parentheses and commas in a quoted string are text.
   let quote: ?string = null;
@@ -1188,16 +1220,14 @@ function splitGradients(input: string) {
     } else if (char === ')') {
       depth--;
     } else if (char === ',' && depth === 0) {
-      result.push(current.trim());
-      current = '';
-      continue;
+      result.push(input.slice(start, i).trim());
+      start = i + 1;
     }
-
-    current += char;
   }
 
-  if (current.trim() !== '') {
-    result.push(current.trim());
+  const last = input.slice(start).trim();
+  if (last !== '') {
+    result.push(last);
   }
 
   return result;

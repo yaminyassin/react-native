@@ -17,6 +17,17 @@ import EventEmitter from '../vendor/emitter/EventEmitter';
 /* $FlowFixMe[unclear-type] unclear type of events */
 type RCTDeviceEventDefinitions = {[name: string]: Array<any>};
 
+let listenerRemovalCount = 0;
+
+/**
+ * Increases when `removeAllListeners()` removes listeners. Code that shares one
+ * listener between many users compares it to notice that its listener may be
+ * gone. `listenerCount()` cannot tell, because it counts listeners of others.
+ */
+export function getListenerRemovalCount(): number {
+  return listenerRemovalCount;
+}
+
 /**
  * Global EventEmitter used by the native platform to emit events to JavaScript.
  * Events are identified by globally unique event names.
@@ -42,6 +53,15 @@ class RCTDeviceEventEmitterImpl extends EventEmitter<RCTDeviceEventDefinitions> 
     } else {
       super.emit(eventType, ...args);
     }
+  }
+
+  removeAllListeners<TEvent extends keyof RCTDeviceEventDefinitions>(
+    eventType?: ?TEvent,
+  ): void {
+    if (eventType == null || this.listenerCount(eventType) > 0) {
+      listenerRemovalCount++;
+    }
+    super.removeAllListeners(eventType);
   }
 }
 const RCTDeviceEventEmitter: IEventEmitter<RCTDeviceEventDefinitions> =

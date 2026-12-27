@@ -17,8 +17,14 @@ import * as ReactNativeFeatureFlags from '../../../src/private/featureflags/Reac
 import * as Fantom from '@react-native/fantom';
 import nullthrows from 'nullthrows';
 import * as React from 'react';
-import {createRef} from 'react';
-import {Animated, Easing, View, useAnimatedValue} from 'react-native';
+import {Activity, Fragment, StrictMode, createRef, useMemo} from 'react';
+import {
+  Animated,
+  Easing,
+  Pressable,
+  View,
+  useAnimatedValue,
+} from 'react-native';
 
 // Deferred start outputs the initial value on the first animation frame and
 // re-anchors timing on the second. This delays animation progress by one
@@ -494,6 +500,147 @@ test('animated opacity', () => {
   );
 });
 
+describe('a view with several children', () => {
+  // JSX creates a new `children` array in every render.
+  function createRenderer(
+    Wrapper: React.ComponentType<{children: React.Node}>,
+  ) {
+    const root = Fantom.createRoot();
+    const viewRef = createRef<HostInstance>();
+    return {
+      root,
+      viewRef,
+      render(opacity: Animated.Value | number, childWidth: number) {
+        Fantom.runTask(() => {
+          root.render(
+            <Wrapper>
+              <Animated.View ref={viewRef} style={{opacity}}>
+                <View collapsable={false} style={{width: childWidth}} />
+                <View collapsable={false} style={{width: childWidth}} />
+              </Animated.View>
+            </Wrapper>,
+          );
+        });
+      },
+    };
+  }
+
+  for (const [name, Wrapper] of [
+    ['', Fragment],
+    [' in strict mode', StrictMode],
+  ]) {
+    test(`keeps animating when it renders again${name}`, () => {
+      const {root, viewRef, render} = createRenderer(Wrapper);
+      const opacity = new Animated.Value(0);
+      render(opacity, 0);
+      const viewElement = nullthrows(viewRef.current);
+      const getOpacity = () =>
+        Fantom.unstable_getDirectManipulationProps(viewElement).opacity;
+
+      Fantom.runTask(() => {
+        Animated.timing(opacity, {
+          toValue: 0.8,
+          duration: 1000,
+          easing: Easing.linear,
+          useNativeDriver: true,
+        }).start();
+      });
+
+      Fantom.unstable_produceFramesForDuration(250 + DEFERRED_START_MS);
+      expect(getOpacity()).toBeCloseTo(0.2, 1);
+      render(opacity, 1);
+      Fantom.unstable_produceFramesForDuration(250);
+      expect(getOpacity()).toBeCloseTo(0.4, 1);
+      render(opacity, 2);
+      render(opacity, 3);
+      Fantom.unstable_produceFramesForDuration(250);
+      expect(getOpacity()).toBeCloseTo(0.6, 1);
+      Fantom.unstable_produceFramesForDuration(250);
+      Fantom.runWorkLoop();
+      render(opacity, 4);
+
+      expect(
+        root.getRenderedOutput({props: ['opacity', 'width']}).toJSX(),
+      ).toEqual(
+        <rn-view opacity="0.8">
+          <rn-view key={0} width="4" />
+          <rn-view key={1} width="4" />
+        </rn-view>,
+      );
+    });
+  }
+
+  test('shows a static value that replaces the animated one', () => {
+    const {root, render} = createRenderer(Fragment);
+    const opacity = new Animated.Value(0);
+    render(opacity, 0);
+    Fantom.runTask(() => {
+      Animated.timing(opacity, {
+        toValue: 0.8,
+        duration: 100,
+        useNativeDriver: true,
+      }).start();
+    });
+    Fantom.unstable_produceFramesForDuration(200);
+    Fantom.runWorkLoop();
+    render(opacity, 1);
+
+    render(0.5, 2);
+    Fantom.runWorkLoop();
+    expect(root.getRenderedOutput({props: ['opacity']}).toJSX()).toEqual(
+      <rn-view opacity="0.5">
+        <rn-view key={0} />
+        <rn-view key={1} />
+      </rn-view>,
+    );
+  });
+
+  test('keeps animating while it is hidden and shown again', () => {
+    let mode: 'hidden' | 'visible' = 'visible';
+    const {root, viewRef, render} = createRenderer(({children}) => (
+      <Activity mode={mode}>{children}</Activity>
+    ));
+    const opacity = new Animated.Value(0);
+    render(opacity, 0);
+    const viewElement = nullthrows(viewRef.current);
+
+    Fantom.runTask(() => {
+      Animated.timing(opacity, {
+        toValue: 0.8,
+        duration: 1000,
+        easing: Easing.linear,
+        useNativeDriver: true,
+      }).start();
+    });
+    Fantom.unstable_produceFramesForDuration(250 + DEFERRED_START_MS);
+
+    mode = 'hidden';
+    render(opacity, 1);
+    Fantom.unstable_produceFramesForDuration(250);
+    render(opacity, 2);
+    Fantom.unstable_produceFramesForDuration(250);
+
+    mode = 'visible';
+    render(opacity, 3);
+    expect(viewRef.current).toBe(viewElement);
+    expect(
+      Fantom.unstable_getDirectManipulationProps(viewElement).opacity,
+    ).toBeCloseTo(0.6, 1);
+
+    Fantom.unstable_produceFramesForDuration(250);
+    Fantom.runWorkLoop();
+    render(opacity, 4);
+    expect(
+      root.getRenderedOutput({props: ['opacity', 'width']}).toJSX(),
+    ).toEqual(
+      <rn-view opacity="0.8">
+        <rn-view key={0} width="4" />
+        <rn-view key={1} width="4" />
+      </rn-view>,
+    );
+  });
+});
+
 test('moving box by 50 points with offset 10', () => {
   let _translateX;
   const viewRef = createRef<HostInstance>();
@@ -569,6 +716,152 @@ test('moving box by 50 points with offset 10', () => {
   expect(finishValue?.finished).toBe(true);
   expect(finishValue?.value).toBe(50); // must not include offset.
   expect(finishValue?.offset).toBe(10);
+});
+
+describe('Animated.event', () => {
+  describe('when the value of a linked view stays the same', () => {
+    const scrollViewRef = createRef<HostInstance>();
+    const viewRef = createRef<HostInstance>();
+
+    // The view fades in over the first 100 points.
+    component MyApp(
+      scrollY: Animated.Value,
+      width: number = 10,
+      showView: boolean = true,
+    ) {
+      // Stays the same node when React renders again. A new node would always be
+      // updated.
+      const opacity = useMemo(
+        () =>
+          scrollY.interpolate({
+            inputRange: [0, 100],
+            outputRange: [0, 0.5],
+            extrapolate: 'clamp',
+          }),
+        [scrollY],
+      );
+      return (
+        <View style={{flex: 1}}>
+          {showView && (
+            <Animated.View
+              ref={viewRef}
+              nativeID="header"
+              style={{width, height: 10, opacity}}
+            />
+          )}
+          <Animated.ScrollView
+            ref={scrollViewRef}
+            onScroll={Animated.event(
+              [{nativeEvent: {contentOffset: {y: scrollY}}}],
+              {useNativeDriver: true},
+            )}>
+            <View style={{height: 1000, width: 100}} />
+          </Animated.ScrollView>
+        </View>
+      );
+    }
+
+    // The event, the frame that commits its updates, and the commit.
+    const scrollTo = (y: number) => {
+      Fantom.scrollTo(nullthrows(scrollViewRef.current), {x: 0, y});
+      Fantom.unstable_produceFramesForDuration(16);
+      Fantom.runWorkLoop();
+    };
+    const getDirectOpacity = () =>
+      Fantom.unstable_getDirectManipulationProps(nullthrows(viewRef.current))
+        .opacity;
+    // The ScrollView can also be updated, with its new scroll position.
+    const takeHeaderUpdates = (root: Fantom.Root) =>
+      root
+        .takeMountingManagerLogs()
+        .filter(log => log.includes('nativeID: "header"'));
+    const getMountedOutput = (root: Fantom.Root) =>
+      JSON.stringify(
+        root.getRenderedOutput({props: ['opacity', 'width']}).toJSON(),
+      );
+
+    // Without the shared backend, each event commits every linked view.
+    if (ReactNativeFeatureFlags.useSharedAnimatedBackend()) {
+      it('does not mount the view again', () => {
+        const root = Fantom.createRoot();
+        const scrollY = new Animated.Value(0);
+        Fantom.runTask(() => {
+          root.render(<MyApp scrollY={scrollY} />);
+        });
+        scrollTo(100);
+        expect(getDirectOpacity()).toBe(0.5);
+        expect(getMountedOutput(root)).toContain('"opacity":"0.5"');
+        takeHeaderUpdates(root);
+
+        scrollTo(200);
+        scrollTo(300);
+        expect(takeHeaderUpdates(root)).toEqual([]);
+
+        scrollTo(20);
+        expect(getDirectOpacity()).toBeCloseTo(0.1);
+        expect(takeHeaderUpdates(root)).toEqual([
+          'Update {type: "View", nativeID: "header"}',
+        ]);
+      });
+    }
+
+    it('keeps the value when React updates the view', () => {
+      const root = Fantom.createRoot();
+      const scrollY = new Animated.Value(0);
+      Fantom.runTask(() => {
+        root.render(<MyApp scrollY={scrollY} />);
+      });
+      scrollTo(100);
+      scrollTo(200);
+
+      Fantom.runTask(() => {
+        root.render(<MyApp scrollY={scrollY} width={20} />);
+      });
+      scrollTo(300);
+      expect(getMountedOutput(root)).toContain('"width":"20');
+      expect(getMountedOutput(root)).toContain('"opacity":"0.5"');
+    });
+
+    it('replaces an older value that React renders', () => {
+      const root = Fantom.createRoot();
+      const scrollY = new Animated.Value(0);
+      Fantom.runTask(() => {
+        root.render(<MyApp scrollY={scrollY} />);
+      });
+      scrollTo(100);
+      Fantom.runTask(() => {
+        root.render(<MyApp scrollY={scrollY} width={20} />);
+      });
+
+      // A value listener is behind: it has only received the offset 50 so far.
+      scrollY.__onAnimatedValueUpdateReceived(50);
+      Fantom.runTask(() => {
+        root.render(<MyApp scrollY={scrollY} width={30} />);
+      });
+      scrollTo(200);
+      expect(getMountedOutput(root)).toContain('"width":"30');
+      expect(getMountedOutput(root)).toContain('"opacity":"0.5"');
+    });
+
+    it('applies the value to a view that is mounted again', () => {
+      const root = Fantom.createRoot();
+      const scrollY = new Animated.Value(0);
+      Fantom.runTask(() => {
+        root.render(<MyApp scrollY={scrollY} />);
+      });
+      scrollTo(100);
+      Fantom.runTask(() => {
+        root.render(<MyApp scrollY={scrollY} showView={false} />);
+      });
+      scrollTo(200);
+      Fantom.runTask(() => {
+        root.render(<MyApp scrollY={scrollY} />);
+      });
+      scrollTo(300);
+      expect(getDirectOpacity()).toBe(0.5);
+      expect(getMountedOutput(root)).toContain('"opacity":"0.5"');
+    });
+  });
 });
 
 describe('Value.flattenOffset', () => {
@@ -1015,4 +1308,292 @@ test('useNativeDriver: JS-side _value is synced before the completion callback f
     expect(_valueInCallback).toBe(0);
     expect(_interpolationInCallback).toBe(0.5);
   }
+});
+
+describe('Animated.event', () => {
+  const sourceRef = createRef<HostInstance>();
+  const followerRef = createRef<HostInstance>();
+
+  // A view that follows the scroll position or the pointer.
+  component MyApp(
+    kind: 'scroll' | 'pointer move',
+    position: Animated.Value,
+    opacity?: Animated.Value,
+    onMomentumScrollEnd?: () => void,
+    width: number = 10,
+    children?: React.Node,
+  ) {
+    return (
+      <View style={{flex: 1}}>
+        <Animated.View
+          ref={followerRef}
+          style={{
+            position: 'absolute',
+            width,
+            height: 10,
+            opacity,
+            transform: [{translateX: position}],
+          }}>
+          {children}
+        </Animated.View>
+        {kind === 'scroll' ? (
+          <Animated.ScrollView
+            ref={sourceRef}
+            onMomentumScrollEnd={onMomentumScrollEnd}
+            onScroll={Animated.event(
+              [{nativeEvent: {contentOffset: {y: position}}}],
+              {useNativeDriver: true},
+            )}>
+            <View style={{height: 1000, width: 100}} />
+          </Animated.ScrollView>
+        ) : (
+          <Animated.View
+            ref={sourceRef}
+            style={{flex: 1}}
+            onPointerMove={Animated.event(
+              [{nativeEvent: {offsetX: position}}],
+              {useNativeDriver: true},
+            )}
+          />
+        )}
+      </View>
+    );
+  }
+
+  const getViewPosition = () => {
+    const {transform} = Fantom.unstable_getDirectManipulationProps(
+      nullthrows(followerRef.current),
+    );
+    // $FlowFixMe[incompatible-use]
+    return transform[0].translateX;
+  };
+  const getShadowTreePosition = () =>
+    nullthrows(followerRef.current).getBoundingClientRect().x;
+
+  const runFrame = () => {
+    Fantom.unstable_produceFramesForDuration(16);
+    // Runs the commit that the frame has asked for.
+    Fantom.runWorkLoop();
+  };
+
+  const dispatchTouch = (
+    element: HostInstance,
+    type: 'onTouchStart' | 'onTouchMove' | 'onTouchEnd',
+    pageX: number,
+  ) => {
+    const touch = {identifier: 0, pageX, pageY: 5, timestamp: 0};
+    Fantom.dispatchNativeEvent(
+      element,
+      type,
+      {touches: type === 'onTouchEnd' ? [] : [touch], changedTouches: [touch]},
+      {category: Fantom.NativeEventCategory.Discrete},
+    );
+  };
+
+  beforeEach(() => {
+    // The commits of an earlier test have to be old.
+    Fantom.unstable_produceFramesForDuration(200);
+  });
+
+  for (const kind of ['scroll', 'pointer move'] as const) {
+    describe(`with ${kind} events`, () => {
+      const enqueueEvent = (position: number) => {
+        const source = nullthrows(sourceRef.current);
+        if (kind === 'scroll') {
+          Fantom.enqueueScrollEvent(source, {x: 0, y: position});
+        } else {
+          Fantom.enqueueNativeEvent(
+            source,
+            'pointerMove',
+            {offsetX: position},
+            {category: Fantom.NativeEventCategory.Continuous, isUnique: true},
+          );
+        }
+      };
+      const dispatchEvent = (position: number) => {
+        Fantom.runOnUIThread(() => {
+          enqueueEvent(position);
+        });
+      };
+
+      it('updates the shadow tree in the frame after a single event', () => {
+        const root = Fantom.createRoot();
+        const position = new Animated.Value(0);
+        Fantom.runTask(() => {
+          root.render(<MyApp kind={kind} position={position} />);
+        });
+
+        dispatchEvent(10);
+        expect(getViewPosition()).toBe(10);
+        expect(getShadowTreePosition()).toBe(0);
+        runFrame();
+        expect(getShadowTreePosition()).toBe(10);
+
+        Fantom.unstable_produceFramesForDuration(200);
+        dispatchEvent(20);
+        runFrame();
+        expect(getShadowTreePosition()).toBe(20);
+      });
+
+      it('updates the shadow tree about every 100 ms while events keep coming', () => {
+        const root = Fantom.createRoot();
+        const position = new Animated.Value(0);
+        Fantom.runTask(() => {
+          root.render(<MyApp kind={kind} position={position} />);
+        });
+
+        const shadowTreePositions = new Set<number>();
+        for (let i = 1; i <= 60; i++) {
+          dispatchEvent(i);
+          expect(getViewPosition()).toBe(i);
+          runFrame();
+          // Seven frames are 112 ms.
+          expect(getShadowTreePosition()).toBeGreaterThanOrEqual(i - 7);
+          shadowTreePositions.add(getShadowTreePosition());
+        }
+        expect(shadowTreePositions.size).toBeLessThanOrEqual(10);
+
+        // The events pause.
+        runFrame();
+        expect(getShadowTreePosition()).toBe(60);
+      });
+
+      it('updates the shadow tree at once when an event repeats the last position', () => {
+        const root = Fantom.createRoot();
+        const position = new Animated.Value(0);
+        Fantom.runTask(() => {
+          root.render(<MyApp kind={kind} position={position} />);
+        });
+        for (let i = 1; i <= 5; i++) {
+          dispatchEvent(i);
+          runFrame();
+        }
+
+        dispatchEvent(5);
+        Fantom.runWorkLoop();
+        expect(getShadowTreePosition()).toBe(5);
+      });
+
+      it('updates the shadow tree when events pause, even if an animation starts then', () => {
+        const root = Fantom.createRoot();
+        const position = new Animated.Value(0);
+        const opacity = new Animated.Value(0);
+        Fantom.runTask(() => {
+          root.render(
+            <MyApp kind={kind} position={position} opacity={opacity} />,
+          );
+        });
+        for (let i = 1; i <= 5; i++) {
+          dispatchEvent(i);
+          runFrame();
+        }
+
+        const onAnimationEnd = jest.fn();
+        Fantom.runTask(() => {
+          Animated.timing(opacity, {
+            toValue: 1,
+            duration: 1000,
+            useNativeDriver: true,
+          }).start(onAnimationEnd);
+        });
+        runFrame();
+        expect(getShadowTreePosition()).toBe(5);
+        expect(onAnimationEnd).not.toHaveBeenCalled();
+
+        Fantom.unstable_produceFramesForDuration(1100);
+        Fantom.runWorkLoop();
+        expect(onAnimationEnd).toHaveBeenCalledTimes(1);
+      });
+
+      it('lets a button that moves be pressed while events keep coming', () => {
+        const root = Fantom.createRoot();
+        const position = new Animated.Value(0);
+        const buttonRef = createRef<HostInstance>();
+        const onPress = jest.fn();
+        Fantom.runTask(() => {
+          root.render(
+            <MyApp kind={kind} position={position}>
+              <Pressable ref={buttonRef} onPress={onPress} style={{flex: 1}} />
+            </MyApp>,
+          );
+        });
+
+        const button = nullthrows(buttonRef.current);
+        for (let i = 1; i <= 42; i++) {
+          const x = i * 20;
+          dispatchEvent(x);
+          runFrame();
+          if (i % 6 === 0) {
+            // When the finger moves, Pressable checks whether it is still near
+            // the position that it measured when the touch began.
+            dispatchTouch(button, 'onTouchStart', x + 2);
+            dispatchTouch(button, 'onTouchMove', x + 3);
+            dispatchTouch(button, 'onTouchEnd', x + 3);
+            expect(onPress).toHaveBeenCalledTimes(i / 6);
+          }
+        }
+      });
+
+      it('keeps the newest position when React renders while events keep coming', () => {
+        const root = Fantom.createRoot();
+        const position = new Animated.Value(0);
+        Fantom.runTask(() => {
+          root.render(<MyApp kind={kind} position={position} />);
+        });
+        for (let i = 1; i <= 5; i++) {
+          dispatchEvent(i);
+          runFrame();
+        }
+
+        Fantom.runTask(() => {
+          root.render(<MyApp kind={kind} position={position} width={20} />);
+        });
+        expect(getViewPosition()).toBe(5);
+        if (ReactNativeFeatureFlags.useSharedAnimatedBackend()) {
+          expect(getShadowTreePosition()).toBe(5);
+        }
+
+        dispatchEvent(6);
+        runFrame();
+        runFrame();
+        expect(getViewPosition()).toBe(6);
+        expect(getShadowTreePosition()).toBe(6);
+        expect(
+          nullthrows(followerRef.current).getBoundingClientRect().width,
+        ).toBe(20);
+      });
+    });
+  }
+
+  it('updates the shadow tree before onMomentumScrollEnd', () => {
+    const root = Fantom.createRoot();
+    const position = new Animated.Value(0);
+    let positionAtEnd;
+    Fantom.runTask(() => {
+      root.render(
+        <MyApp
+          kind="scroll"
+          position={position}
+          onMomentumScrollEnd={() => {
+            positionAtEnd = getShadowTreePosition();
+          }}
+        />,
+      );
+    });
+    const source = nullthrows(sourceRef.current);
+    for (let i = 1; i <= 5; i++) {
+      Fantom.runOnUIThread(() => {
+        Fantom.enqueueScrollEvent(source, {x: 0, y: i});
+      });
+      runFrame();
+    }
+
+    // Scroll views on iOS repeat their last event when they have stopped.
+    Fantom.runOnUIThread(() => {
+      Fantom.enqueueScrollEvent(source, {x: 0, y: 5});
+      Fantom.enqueueNativeEvent(source, 'momentumScrollEnd');
+    });
+    Fantom.runWorkLoop();
+    expect(positionAtEnd).toBe(5);
+  });
 });

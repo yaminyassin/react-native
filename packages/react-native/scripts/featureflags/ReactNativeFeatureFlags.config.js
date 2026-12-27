@@ -449,6 +449,18 @@ const definitions: FeatureFlagDefinitions = {
       },
       ossReleaseStage: 'none',
     },
+    enableImmediateLayoutEventBeatAndroid: {
+      defaultValue: true,
+      metadata: {
+        dateAdded: '2026-12-26',
+        description:
+          'Send the events of a commit on Android (`onLayout`) as soon as the commit is mounted and JavaScript has nothing else to do, instead of with the next frame.',
+        expectedReleaseValue: true,
+        purpose: 'experimentation',
+      },
+      ossReleaseStage: 'none',
+      skipJSAPI: true,
+    },
     enableImmediateUpdateModeForContentOffsetChanges: {
       defaultValue: false,
       metadata: {
@@ -672,6 +684,17 @@ const definitions: FeatureFlagDefinitions = {
         purpose: 'release',
       },
       ossReleaseStage: 'canary',
+    },
+    enableSharedPointerEventsBackend: {
+      defaultValue: false,
+      metadata: {
+        dateAdded: '2026-12-24',
+        description:
+          'Derive W3C pointer events in the shared pointer events backend, on platforms that send it their pointer input.',
+        expectedReleaseValue: true,
+        purpose: 'experimentation',
+      },
+      ossReleaseStage: 'none',
     },
     enableSwiftUIBasedFilters: {
       defaultValue: true,

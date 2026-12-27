@@ -15,11 +15,11 @@ import type {
   AccessibilityProps,
   Role,
 } from '../Components/View/ViewAccessibility';
+import type {PointerEventProps} from '../Components/View/ViewPropTypes';
 import type {ColorValue, TextStyleProp} from '../StyleSheet/StyleSheet';
 import type {
   GestureResponderEvent,
   LayoutChangeEvent,
-  PointerEvent,
   TextLayoutEvent,
 } from '../Types/CoreEventTypes';
 
@@ -30,12 +30,6 @@ export type PressRetentionOffset = Readonly<{
   left: number,
   bottom: number,
   right: number,
-}>;
-
-type TextPointerEventProps = Readonly<{
-  onPointerEnter?: (event: PointerEvent) => void,
-  onPointerLeave?: (event: PointerEvent) => void,
-  onPointerMove?: (event: PointerEvent) => void,
 }>;
 
 export type TextPropsIOS = {
@@ -258,7 +252,7 @@ type TextBaseProps = Readonly<{
  * @build-types emit-as-interface Uniwind compatibility
  */
 export type TextProps = Readonly<{
-  ...TextPointerEventProps,
+  ...Omit<PointerEventProps, 'onClick'>,
   ...TextPropsIOS,
   ...TextPropsAndroid,
   ...TextBaseProps,

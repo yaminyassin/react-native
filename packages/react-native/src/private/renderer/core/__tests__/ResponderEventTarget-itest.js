@@ -486,10 +486,11 @@ describe('Responder System', () => {
     const siblingRef = React.createRef<React.ElementRef<typeof View>>();
     const childOnResponderGrant = jest.fn();
     const siblingOnResponderGrant = jest.fn();
+    const askParent = jest.fn(() => false);
 
     Fantom.runTask(() => {
       root.render(
-        <View>
+        <View onStartShouldSetResponder={askParent}>
           <View
             ref={childRef}
             onStartShouldSetResponder={() => true}
@@ -528,6 +529,9 @@ describe('Responder System', () => {
     Fantom.dispatchNativeEvent(siblingRef, 'onTouchEnd', touchEnd(1), {
       category: Fantom.NativeEventCategory.Discrete,
     });
+
+    // The child took the first touch before the parent had its turn.
+    expect(askParent).toHaveBeenCalledTimes(1);
   });
 
   // --- Responder Event touchHistory ---
@@ -743,6 +747,117 @@ describe('Responder System', () => {
     });
   });
 
+  it('negotiation events have the touched element as their target', () => {
+    const root = Fantom.createRoot();
+    const parentRef = React.createRef<React.ElementRef<typeof View>>();
+    const childRef = React.createRef<React.ElementRef<typeof View>>();
+    const targets: Array<unknown> = [];
+    let lastEvent: $FlowFixMe = null;
+    const record = (e: $FlowFixMe): boolean => {
+      targets.push([e.target, e.currentTarget]);
+      lastEvent = e;
+      return false;
+    };
+
+    Fantom.runTask(() => {
+      root.render(
+        <View
+          ref={parentRef}
+          onStartShouldSetResponder={record}
+          onStartShouldSetResponderCapture={record}>
+          <View
+            ref={childRef}
+            onStartShouldSetResponder={record}
+            onStartShouldSetResponderCapture={record}
+          />
+        </View>,
+      );
+    });
+
+    Fantom.dispatchNativeEvent(childRef, 'onTouchStart', touchStart(), {
+      category: Fantom.NativeEventCategory.Discrete,
+    });
+
+    expect(targets).toEqual([
+      [childRef.current, parentRef.current],
+      [childRef.current, childRef.current],
+      [childRef.current, childRef.current],
+      [childRef.current, parentRef.current],
+    ]);
+    expect(lastEvent.currentTarget).toBe(null);
+
+    Fantom.dispatchNativeEvent(childRef, 'onTouchEnd', touchEnd(), {
+      category: Fantom.NativeEventCategory.Discrete,
+    });
+  });
+
+  it('only the ancestors of the responder are asked about its touches', () => {
+    const root = Fantom.createRoot();
+    const ref = React.createRef<React.ElementRef<typeof View>>();
+    const askParent = jest.fn(() => false);
+    const askResponder = jest.fn(() => false);
+
+    Fantom.runTask(() => {
+      root.render(
+        <View
+          onMoveShouldSetResponder={askParent}
+          onMoveShouldSetResponderCapture={askParent}>
+          <View
+            ref={ref}
+            onStartShouldSetResponder={() => true}
+            onMoveShouldSetResponder={askResponder}
+            onMoveShouldSetResponderCapture={askResponder}
+          />
+        </View>,
+      );
+    });
+
+    Fantom.dispatchNativeEvent(ref, 'onTouchStart', touchStart(), {
+      category: Fantom.NativeEventCategory.Discrete,
+    });
+    Fantom.dispatchNativeEvent(ref, 'onTouchMove', touchMove(), {
+      category: Fantom.NativeEventCategory.Continuous,
+    });
+
+    expect(askParent).toHaveBeenCalledTimes(2);
+    expect(askResponder).toHaveBeenCalledTimes(0);
+
+    Fantom.dispatchNativeEvent(ref, 'onTouchEnd', touchEnd(), {
+      category: Fantom.NativeEventCategory.Discrete,
+    });
+  });
+
+  it('a change of the selection negotiates only while something touches', () => {
+    const root = Fantom.createRoot();
+    const ref = React.createRef<React.ElementRef<typeof View>>();
+    const shouldSetResponder = jest.fn(() => false);
+    // The types do not have this prop.
+    const props: $FlowFixMe = {
+      onSelectionChangeShouldSetResponder: shouldSetResponder,
+    };
+
+    Fantom.runTask(() => {
+      root.render(<View ref={ref} {...props} />);
+    });
+
+    const timesAsked = [
+      ['onTouchStart', touchStart(0)],
+      ['onTouchStart', touchStart(1)],
+      ['onTouchEnd', touchEnd(0, touchStart(1).touches)],
+      ['onTouchEnd', touchEnd(1)],
+      ['onTouchStart', touchStart(0)],
+      ['onTouchCancel', touchEnd(0)],
+    ].map(([name, payload]) => {
+      Fantom.dispatchNativeEvent(ref, name, payload, {
+        category: Fantom.NativeEventCategory.Discrete,
+      });
+      Fantom.dispatchNativeEvent(ref, 'onSelectionChange', {});
+      return shouldSetResponder.mock.calls.length;
+    });
+
+    expect(timesAsked).toEqual([1, 2, 3, 3, 4, 4]);
+  });
+
   // --- dispatchConfig ---
 
   it('responder grant event has dispatchConfig.registrationName', () => {
@@ -816,6 +931,36 @@ describe('Responder System', () => {
   // When a handler throws, the error is caught per-handler so remaining
   // dispatches and state transitions continue. The first error is rethrown
   // after all dispatching completes. This matches the old system's behavior.
+
+  it('rethrows the first of several errors', () => {
+    const root = Fantom.createRoot();
+    const ref = React.createRef<React.ElementRef<typeof View>>();
+
+    Fantom.runTask(() => {
+      root.render(
+        <View
+          ref={ref}
+          onStartShouldSetResponder={() => true}
+          onResponderEnd={() => {
+            throw new Error('end error');
+          }}
+          onResponderRelease={() => {
+            throw new Error('release error');
+          }}
+        />,
+      );
+    });
+
+    Fantom.dispatchNativeEvent(ref, 'onTouchStart', touchStart(), {
+      category: Fantom.NativeEventCategory.Discrete,
+    });
+
+    expect(() =>
+      Fantom.dispatchNativeEvent(ref, 'onTouchEnd', touchEnd(), {
+        category: Fantom.NativeEventCategory.Discrete,
+      }),
+    ).toThrow('end error');
+  });
 
   it('error in onStartShouldSetResponder prevents responder grant', () => {
     const root = Fantom.createRoot();

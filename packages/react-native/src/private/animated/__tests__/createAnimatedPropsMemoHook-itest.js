@@ -94,6 +94,37 @@ describe('createCompositeKeyForProps', () => {
       expect(compositeKey?.bar).toBe(props.bar);
     });
 
+    it('includes `AnimatedNode` instances that follow static values', () => {
+      const foo = new AnimatedValue(1);
+      const opacity = new AnimatedValue(1);
+      const props = {
+        string: 'abc',
+        null: null,
+        undefined: undefined,
+        function() {},
+        array: [1, null, () => {}, {number: 1, null: null, foo}],
+        style: {width: 1, color: null, opacity},
+      };
+      const allowlist = {
+        string: true,
+        null: true,
+        undefined: true,
+        function: true,
+        array: true,
+        style: {width: true, color: true, opacity: true},
+      } as const;
+      const compositeKey = createCompositeKeyForProps(props, allowlist);
+
+      expect(compositeKey).toEqual({
+        array: [null, null, null, {foo}],
+        style: {opacity},
+      });
+      // $FlowFixMe[incompatible-use]
+      // $FlowFixMe[prop-missing]
+      expect(compositeKey?.array?.[3]?.foo).toBe(foo);
+      expect(compositeKey?.style?.opacity).toBe(opacity);
+    });
+
     it('excludes non-allowlisted `style` props', () => {
       const props = {
         style: {opacity: new AnimatedValue(1)},
@@ -198,6 +229,27 @@ describe('createCompositeKeyForProps', () => {
       expect(compositeKey).toEqual({foo, bar});
       expect(compositeKey?.foo).toBe(foo);
       expect(compositeKey?.bar).toBe(bar);
+    });
+
+    it('includes `AnimatedNode` instances that follow static values', () => {
+      const foo = new AnimatedValue(1);
+      const opacity = new AnimatedValue(1);
+      const props = {
+        string: 'abc',
+        null: null,
+        undefined: undefined,
+        function() {},
+        foo,
+        style: {width: 1, color: null, matrix: [1, null, foo], opacity},
+      };
+      const compositeKey = createCompositeKeyForProps(props);
+
+      expect(compositeKey).toEqual({
+        foo,
+        style: {matrix: [null, null, foo], opacity},
+      });
+      expect(compositeKey?.foo).toBe(foo);
+      expect(compositeKey?.style?.opacity).toBe(opacity);
     });
 
     it('searches the `style` prop for `AnimatedNode` instances', () => {

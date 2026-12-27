@@ -19,6 +19,10 @@ import org.robolectric.annotation.Implements
 class ShadowFabricUIManagerBinding {
   val pulledSurfaceIds: MutableList<Int> = mutableListOf()
   val reportedMountSurfaceIds: MutableList<Int> = mutableListOf()
+  val mergedSurfaceIds: MutableList<Int> = mutableListOf()
+  var cxxAnimationFrameCount: Int = 0
+    private set
+
   /** Stands in for the C++ pull and mount. */
   var onPull: (surfaceId: Int) -> Unit = {}
 
@@ -31,6 +35,16 @@ class ShadowFabricUIManagerBinding {
   @Implementation
   fun reportMount(surfaceId: Int) {
     reportedMountSurfaceIds.add(surfaceId)
+  }
+
+  @Implementation
+  fun mergeReactRevision(surfaceId: Int) {
+    mergedSurfaceIds.add(surfaceId)
+  }
+
+  @Implementation
+  fun driveCxxAnimations() {
+    cxxAnimationFrameCount++
   }
 
   @Implementation fun drainPreallocateViewsQueue() = Unit

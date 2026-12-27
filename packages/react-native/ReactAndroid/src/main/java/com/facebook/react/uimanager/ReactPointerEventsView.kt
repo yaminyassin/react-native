@@ -16,3 +16,11 @@ public interface ReactPointerEventsView {
   /** The PointerEvents of the View. */
   public val pointerEvents: PointerEvents
 }
+
+/**
+ * A view with a `pointerEvents` prop that the search for the target of a touch event ignores,
+ * unless the shared pointer events backend is enabled.
+ */
+internal interface HasPointerEvents {
+  val pointerEvents: PointerEvents
+}

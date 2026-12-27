@@ -29,6 +29,15 @@ class PlatformTimerRegistry {
 
   virtual void createRecurringTimer(uint32_t timerID, double delayMS) = 0;
 
+  /**
+   * Creates the timer of a requestAnimationFrame callback. For platforms that
+   * don't override it, that is a timer without delay.
+   */
+  virtual void createAnimationFrameTimer(uint32_t timerID)
+  {
+    createTimer(timerID, 0);
+  }
+
   virtual ~PlatformTimerRegistry() noexcept = default;
 
   virtual void quit() {}

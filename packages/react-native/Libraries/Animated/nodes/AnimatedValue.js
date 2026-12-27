@@ -129,10 +129,7 @@ export default class AnimatedValue extends AnimatedWithChildren {
    * See https://reactnative.dev/docs/animatedvalue#setvalue
    */
   setValue(value: number): void {
-    if (this._animation) {
-      this._animation.stop();
-      this._animation = null;
-    }
+    this._stopCurrentAnimation();
     this._updateValue(
       value,
       !this.__isNative /* don't perform a flush for natively driven values */,
@@ -193,8 +190,7 @@ export default class AnimatedValue extends AnimatedWithChildren {
    */
   stopAnimation(callback?: ?(value: number) => void): void {
     this.stopTracking();
-    this._animation && this._animation.stop();
-    this._animation = null;
+    this._stopCurrentAnimation();
     if (callback) {
       if (this.__isNative) {
         NativeAnimatedAPI.getValue(this.__getNativeTag(), callback);
@@ -283,6 +279,18 @@ export default class AnimatedValue extends AnimatedWithChildren {
     this._tracking = tracking;
     // Make sure that the tracking animation starts executing
     this._tracking && this._tracking.update();
+  }
+
+  _stopCurrentAnimation(): void {
+    const animation = this._animation;
+    if (animation != null) {
+      animation.stop();
+      // The end callback may have started another animation on this value.
+      // Forgetting that one would leave it running with no way to stop it.
+      if (this._animation === animation) {
+        this._animation = null;
+      }
+    }
   }
 
   _updateValue(value: number, flush: boolean): void {

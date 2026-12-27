@@ -4,7 +4,7 @@
  * This source code is licensed under the MIT license found in the
  * LICENSE file in the root directory of this source tree.
  *
- * @generated SignedSource<<c0b00d33d04c11af28120378240da2b9>>
+ * @generated SignedSource<<23aa3eb4975345395d4c259e3c917a62>>
  */
 
 /**
@@ -64,6 +64,7 @@ class ReactNativeFeatureFlagsProvider {
   virtual bool enableImagePrefetchingAndroid() = 0;
   virtual bool enableImagePrepareForDisplayIOS() = 0;
   virtual bool enableImageTransparentTintColor() = 0;
+  virtual bool enableImmediateLayoutEventBeatAndroid() = 0;
   virtual bool enableImmediateUpdateModeForContentOffsetChanges() = 0;
   virtual bool enableImmediateUpdateModeForScrollContentView() = 0;
   virtual bool enableImperativeEvents() = 0;
@@ -85,6 +86,7 @@ class ReactNativeFeatureFlagsProvider {
   virtual bool enablePreparedTextLayout() = 0;
   virtual bool enablePropsUpdateReconciliationAndroid() = 0;
   virtual bool enableResizeObserverByDefault() = 0;
+  virtual bool enableSharedPointerEventsBackend() = 0;
   virtual bool enableSwiftUIBasedFilters() = 0;
   virtual bool enableTimerSleepAndroid() = 0;
   virtual bool enableViewCulling() = 0;

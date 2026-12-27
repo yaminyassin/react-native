@@ -178,6 +178,25 @@ function isArrayLike<ItemT>(
   return data != null && typeof data.length === 'number';
 }
 
+// Whether `row` still holds the items that `data` has at `firstItemIndex` and
+// after it. Compares them like `PureComponent` compares the item of a cell.
+function isCurrentRow<ItemT>(
+  row: ReadonlyArray<ItemT>,
+  data: Readonly<$ArrayLike<ItemT>>,
+  firstItemIndex: number,
+  numColumns: number,
+): boolean {
+  if (row.length !== Math.min(numColumns, data.length - firstItemIndex)) {
+    return false;
+  }
+  for (let kk = 0; kk < row.length; kk++) {
+    if (!Object.is(row[kk], data[firstItemIndex + kk])) {
+      return false;
+    }
+  }
+  return true;
+}
+
 type FlatListBaseProps<ItemT> = {
   ...RequiredFlatListProps<ItemT>,
   ...OptionalFlatListProps<ItemT>,
@@ -476,6 +495,8 @@ class FlatList<ItemT = any> extends React.PureComponent<FlatListProps<ItemT>> {
   }
 
   _listRef: ?VirtualizedList;
+  // The items of each mounted row, by row index, in lists with several columns.
+  _mountedRows: Map<number, ReadonlyArray<ItemT>> = new Map();
   _virtualizedListPairs: Array<ViewabilityConfigCallbackPair> = [];
 
   _captureRef = (ref: ?VirtualizedList) => {
@@ -522,6 +543,15 @@ class FlatList<ItemT = any> extends React.PureComponent<FlatListProps<ItemT>> {
   ): ?(ItemT | ReadonlyArray<ItemT>) => {
     const numColumns = numColumnsOrDefault(this.props.numColumns);
     if (numColumns > 1) {
+      // A mounted row keeps its array while its items are the same, because its
+      // cell renders again for a new one.
+      const row = this._mountedRows.get(index);
+      if (
+        row != null &&
+        isCurrentRow(row, data, index * numColumns, numColumns)
+      ) {
+        return row;
+      }
       const ret = [];
       for (let kk = 0; kk < numColumns; kk++) {
         const itemIndex = index * numColumns + kk;
@@ -644,7 +674,15 @@ class FlatList<ItemT = any> extends React.PureComponent<FlatListProps<ItemT>> {
           'Expected array of items with numColumns > 1',
         );
         return (
-          <View style={StyleSheet.compose(styles.row, columnWrapperStyle)}>
+          <View
+            ref={() => {
+              // $FlowFixMe[incompatible-type]
+              this._mountedRows.set(index, item);
+              return () => {
+                this._mountedRows.delete(index);
+              };
+            }}
+            style={StyleSheet.compose(styles.row, columnWrapperStyle)}>
             {item.map((it, kk) => {
               const element = render({
                 // $FlowFixMe[incompatible-type]

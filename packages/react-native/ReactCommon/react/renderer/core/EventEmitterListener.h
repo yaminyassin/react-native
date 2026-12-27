@@ -63,8 +63,14 @@ class EventListenerContainerT {
     }
   }
 
+  size_t size() const
+  {
+    std::shared_lock lock(mutex_);
+    return eventListeners_.size();
+  }
+
  private:
-  std::shared_mutex mutex_;
+  mutable std::shared_mutex mutex_;
   std::vector<std::shared_ptr<const EventListenerT<TArgs...>>> eventListeners_;
 };
 

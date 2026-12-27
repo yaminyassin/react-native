@@ -4,7 +4,7 @@
  * This source code is licensed under the MIT license found in the
  * LICENSE file in the root directory of this source tree.
  *
- * @generated SignedSource<<00e0d64aec78af73ba881e8ad18f7a10>>
+ * @generated SignedSource<<0570402bd27a78e03c865d282fb23c70>>
  * @flow strict
  * @noformat
  */
@@ -108,6 +108,7 @@ export type ReactNativeFeatureFlags = Readonly<{
   enablePreparedTextLayout: Getter<boolean>,
   enablePropsUpdateReconciliationAndroid: Getter<boolean>,
   enableResizeObserverByDefault: Getter<boolean>,
+  enableSharedPointerEventsBackend: Getter<boolean>,
   enableSwiftUIBasedFilters: Getter<boolean>,
   enableViewCulling: Getter<boolean>,
   enableViewRecycling: Getter<boolean>,
@@ -473,6 +474,10 @@ export const enablePropsUpdateReconciliationAndroid: Getter<boolean> = createNat
  * Enables the ResizeObserver Web API in React Native.
  */
 export const enableResizeObserverByDefault: Getter<boolean> = createNativeFlagGetter('enableResizeObserverByDefault', false);
+/**
+ * Derive W3C pointer events in the shared pointer events backend, on platforms that send it their pointer input.
+ */
+export const enableSharedPointerEventsBackend: Getter<boolean> = createNativeFlagGetter('enableSharedPointerEventsBackend', false);
 /**
  * When enabled, it will use SwiftUI for filter effects like blur on iOS.
  */

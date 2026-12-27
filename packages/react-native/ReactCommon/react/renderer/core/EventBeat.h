@@ -146,9 +146,16 @@ class EventBeat {
    */
   void induce() const;
 
+  /*
+   * Runs the beat callback once an induced beat has access to the runtime.
+   * Platform-specific implementations can override it to postpone the beat.
+   */
+  virtual void runBeatCallback(jsi::Runtime &runtime) const;
+
   BeatCallback beatCallback_;
   std::function<void()> induceCallback_;
   std::shared_ptr<OwnerBox> ownerBox_;
+  RuntimeScheduler &runtimeScheduler_;
 
   /*
    * Indicates if event beat was requested to avoid redundant requests.
@@ -156,7 +163,6 @@ class EventBeat {
   mutable std::atomic<bool> isEventBeatRequested_{false};
 
  private:
-  RuntimeScheduler &runtimeScheduler_;
   mutable std::atomic<bool> isBeatCallbackScheduled_{false};
   mutable std::atomic<bool> isSynchronousRequested_{false};
 };

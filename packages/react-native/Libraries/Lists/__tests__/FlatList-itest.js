@@ -10,13 +10,14 @@
  */
 
 import '@react-native/fantom/src/setUpDefaultReactNativeEnvironment';
-import type {FlatListProps} from 'react-native';
+import type {FlatListProps, ViewStyle} from 'react-native';
 
+import isUnreachable from '../../../src/private/__tests__/utilities/isUnreachable';
 import * as Fantom from '@react-native/fantom';
 import nullthrows from 'nullthrows';
 import * as React from 'react';
-import {createRef} from 'react';
-import {FlatList, Text, View} from 'react-native';
+import {createRef, useEffect, useImperativeHandle, useState} from 'react';
+import {FlatList, I18nManager, StyleSheet, Text, View} from 'react-native';
 
 function testPropPropagatedToMountingLayer<TValue>({
   propName,
@@ -72,6 +73,71 @@ function testPropPropagatedToMountingLayer<TValue>({
       );
     });
   });
+}
+
+type Tile = {key: string, title: string};
+
+function createTiles(count: number): Array<Tile> {
+  return Array.from({length: count}, (_, i) => ({
+    key: String(i),
+    title: String(i),
+  }));
+}
+
+function renderTile({item}: {item: Tile, ...}): React.Node {
+  return <Text style={styles.tile}>{item.title}</Text>;
+}
+
+function renderGrid(
+  root: Fantom.Root,
+  {
+    numColumns = 3,
+    renderItem = renderTile,
+    ...props
+  }: Partial<FlatListProps<Tile>>,
+): void {
+  Fantom.runTask(() => {
+    root.render(
+      <FlatList
+        {...props}
+        key={numColumns}
+        numColumns={numColumns}
+        columnWrapperStyle={styles.row}
+        renderItem={renderItem}
+      />,
+    );
+  });
+}
+
+// The titles of the tiles that `renderGrid` rendered, by row.
+function getRows(root: Fantom.Root): Array<Array<string>> {
+  const [content] = root.getRenderedOutput({props: []}).toJSONObject().children;
+  const rows = [];
+  for (const row of typeof content === 'object' ? content.children : []) {
+    if (typeof row === 'object' && row.children.length > 0) {
+      rows.push(
+        row.children.map(tile =>
+          typeof tile === 'object' ? tile.children.join('') : tile,
+        ),
+      );
+    }
+  }
+  return rows;
+}
+
+const styles = StyleSheet.create({
+  // Keeps the view of a row from being flattened.
+  row: {overflow: 'hidden'},
+  tile: {height: 100},
+});
+
+type ResizableViewInstance = Readonly<{setHeight: (height: number) => void}>;
+
+// Changes its height without a render of its parent.
+component ResizableView(ref: React.RefSetter<ResizableViewInstance>) {
+  const [height, setHeight] = useState(100);
+  useImperativeHandle(ref, () => ({setHeight}), []);
+  return <View style={{height}} />;
 }
 
 describe('<FlatList>', () => {
@@ -305,6 +371,290 @@ describe('<FlatList>', () => {
           </rn-scrollView>,
         );
       });
+
+      describe('when the render window moves', () => {
+        let timerMock: Fantom.TimerMock | null = null;
+
+        afterEach(() => {
+          const timers = timerMock;
+          timerMock = null;
+          timers?.uninstall();
+        });
+
+        function renderScrollableGrid({
+          data = createTiles(90),
+          ...props
+        }: Partial<FlatListProps<Tile>>): {
+          root: Fantom.Root,
+          scrollTo: (y: number) => void,
+        } {
+          const timers = Fantom.installTimerMock();
+          timerMock = timers;
+          const root = Fantom.createRoot({
+            viewportWidth: 400,
+            viewportHeight: 200,
+          });
+          const flatListRef = createRef<FlatList<Tile>>();
+          renderGrid(root, {
+            ...props,
+            data,
+            ref: flatListRef,
+          });
+          const scrollView = nullthrows(
+            nullthrows(flatListRef.current).getNativeScrollRef(),
+          );
+          return {
+            root,
+            scrollTo: y => {
+              Fantom.scrollTo(scrollView, {x: 0, y, zoomScale: 1});
+              timers.advanceTimersByTime(50);
+            },
+          };
+        }
+
+        it('renders each item once', () => {
+          const renderCounts = new Map<string, number>();
+          const {scrollTo} = renderScrollableGrid({
+            renderItem: info => {
+              const {key} = info.item;
+              renderCounts.set(key, (renderCounts.get(key) ?? 0) + 1);
+              return renderTile(info);
+            },
+          });
+
+          for (let y = 0; y <= 2800; y += 200) {
+            scrollTo(y);
+          }
+
+          expect(renderCounts.size).toBe(90);
+          expect(Math.max(...renderCounts.values())).toBe(1);
+        });
+
+        it('renders an item that was replaced in the same array', () => {
+          const data = createTiles(90);
+          const {root, scrollTo} = renderScrollableGrid({data});
+          scrollTo(200);
+          expect(getRows(root)[4]).toEqual(['12', '13', '14']);
+
+          data[13] = {key: '13', title: 'replaced'};
+          scrollTo(600);
+
+          expect(getRows(root)[4]).toEqual(['12', 'replaced', '14']);
+        });
+
+        it('keeps the order of items when a cell changes the array it gets', () => {
+          const {root, scrollTo} = renderScrollableGrid({
+            CellRendererComponent: ({cellKey, index, item, ...props}) => {
+              item.reverse();
+              return <View {...props} />;
+            },
+          });
+          scrollTo(200);
+          scrollTo(600);
+
+          expect(getRows(root)[4]).toEqual(['12', '13', '14']);
+        });
+
+        it('does not keep the array of a row that is no longer mounted', () => {
+          let weakRef: ?WeakRef<ReadonlyArray<Tile>>;
+          const {root, scrollTo} = renderScrollableGrid({
+            windowSize: 5,
+            CellRendererComponent: ({cellKey, index, item, ...props}) => {
+              if (index === 12) {
+                weakRef = new WeakRef(item);
+              }
+              return <View {...props} />;
+            },
+          });
+          scrollTo(1000);
+          expect(getRows(root)).toContainEqual(['36', '37', '38']);
+          expect(isUnreachable(nullthrows(weakRef))).toBe(false);
+
+          for (let y = 1200; y <= 2800; y += 200) {
+            scrollTo(y);
+          }
+
+          expect(getRows(root)).not.toContainEqual(['36', '37', '38']);
+          expect(isUnreachable(nullthrows(weakRef))).toBe(true);
+        });
+      });
+
+      [false, true].forEach(strictMode => {
+        describe(`when strictMode is ${String(strictMode)}`, () => {
+          it('renders the rows of new data', () => {
+            const root = Fantom.createRoot();
+            const [a, b, c, d, e, f, g] = createTiles(7);
+
+            renderGrid(root, {strictMode, data: [a, b, c, d]});
+            expect(getRows(root)).toEqual([['0', '1', '2'], ['3']]);
+
+            // Appended items, the first of them in a row that wasn't full.
+            renderGrid(root, {strictMode, data: [a, b, c, d, e, f, g]});
+            expect(getRows(root)).toEqual([
+              ['0', '1', '2'],
+              ['3', '4', '5'],
+              ['6'],
+            ]);
+
+            // Removed, moved and repeated items.
+            renderGrid(root, {strictMode, data: [a, c, b, g, a, a]});
+            expect(getRows(root)).toEqual([
+              ['0', '2', '1'],
+              ['6', '0', '0'],
+            ]);
+
+            // An inserted item and one that was replaced.
+            renderGrid(root, {
+              strictMode,
+              data: [g, a, {...c, title: 'new'}, b],
+            });
+            expect(getRows(root)).toEqual([['6', '0', 'new'], ['1']]);
+
+            renderGrid(root, {strictMode, data: []});
+            expect(getRows(root)).toEqual([]);
+
+            const arrayLike = Object.freeze({
+              length: 4,
+              0: a,
+              1: b,
+              2: c,
+              3: d,
+            });
+            // $FlowFixMe[incompatible-type] - array-like (non-array) data is supported at runtime
+            renderGrid(root, {strictMode, data: arrayLike});
+            expect(getRows(root)).toEqual([['0', '1', '2'], ['3']]);
+
+            // Another number of columns needs another key.
+            renderGrid(root, {strictMode, data: [a, b, c, d], numColumns: 2});
+            expect(getRows(root)).toEqual([
+              ['0', '1'],
+              ['2', '3'],
+            ]);
+          });
+
+          it('renders all items again for new extraData or a new renderItem', () => {
+            const root = Fantom.createRoot();
+            const data = createTiles(4);
+            let suffix = 'a';
+            const renderItem = ({item}: {item: Tile, ...}) => (
+              <Text>{item.title + suffix}</Text>
+            );
+            renderGrid(root, {strictMode, data, renderItem, extraData: 1});
+            expect(getRows(root)).toEqual([['0a', '1a', '2a'], ['3a']]);
+
+            suffix = 'b';
+            renderGrid(root, {strictMode, data, renderItem, extraData: 2});
+            expect(getRows(root)).toEqual([['0b', '1b', '2b'], ['3b']]);
+
+            suffix = 'c';
+            renderGrid(root, {
+              strictMode,
+              data,
+              renderItem: info => renderItem(info),
+              extraData: 2,
+            });
+            expect(getRows(root)).toEqual([['0c', '1c', '2c'], ['3c']]);
+          });
+        });
+      });
+
+      it('renders all items again for any new prop when strictMode is false', () => {
+        const root = Fantom.createRoot();
+        const data = createTiles(4);
+        const renderItem = jest.fn(renderTile);
+        renderGrid(root, {data, renderItem});
+        expect(renderItem).toHaveBeenCalledTimes(4);
+
+        renderGrid(root, {data, renderItem, onScroll: () => {}});
+        expect(renderItem).toHaveBeenCalledTimes(8);
+      });
+
+      it('renders only changed rows again when strictMode is true', () => {
+        const root = Fantom.createRoot();
+        const tiles = createTiles(9);
+        const renderItem = jest.fn(renderTile);
+        const getRenderedItems = (data: ReadonlyArray<Tile>): Array<string> => {
+          renderItem.mockClear();
+          renderGrid(root, {strictMode: true, data, renderItem});
+          return renderItem.mock.calls.map(([{item}]) => item.title);
+        };
+        getRenderedItems(tiles.slice(0, 7));
+
+        expect(getRenderedItems(tiles)).toEqual(['6', '7', '8']);
+        expect(
+          getRenderedItems(
+            tiles.map(tile =>
+              tile.key === '4' ? {...tile, title: 'new'} : tile,
+            ),
+          ),
+        ).toEqual(['3', 'new', '5']);
+      });
+
+      it('supports items that are not objects', () => {
+        const root = Fantom.createRoot();
+        const renderNumbers = (data: ReadonlyArray<?number>) => {
+          Fantom.runTask(() => {
+            root.render(
+              <FlatList
+                data={data}
+                numColumns={3}
+                columnWrapperStyle={styles.row}
+                renderItem={({item}) => (
+                  <Text>{Object.is(item, -0) ? '-0' : String(item)}</Text>
+                )}
+              />,
+            );
+          });
+          return getRows(root);
+        };
+        expect(renderNumbers([NaN, NaN, null, 0, 1, undefined])).toEqual([
+          ['NaN', 'NaN', 'null'],
+          ['0', '1', 'undefined'],
+        ]);
+
+        expect(renderNumbers([NaN, NaN, null, -0, 1, undefined])).toEqual([
+          ['NaN', 'NaN', 'null'],
+          ['-0', '1', 'undefined'],
+        ]);
+      });
+
+      it('reports single items to onViewableItemsChanged', () => {
+        const root = Fantom.createRoot({
+          viewportWidth: 400,
+          viewportHeight: 200,
+        });
+        const onViewableItemsChanged = jest.fn();
+        const flatListRef = createRef<FlatList<Tile>>();
+        const data = createTiles(30);
+        renderGrid(root, {
+          ref: flatListRef,
+          data,
+          getItemLayout: (_data, index) => ({
+            length: 100,
+            offset: 100 * index,
+            index,
+          }),
+          onViewableItemsChanged,
+        });
+        data[4] = {key: '4', title: 'replaced'};
+
+        Fantom.scrollTo(
+          nullthrows(nullthrows(flatListRef.current).getNativeScrollRef()),
+          {x: 0, y: 100, zoomScale: 1},
+        );
+
+        const {viewableItems} = onViewableItemsChanged.mock.lastCall[0];
+        expect(
+          viewableItems.map(({index, item}) => [index, item.title]),
+        ).toEqual([
+          [3, '3'],
+          [4, 'replaced'],
+          [5, '5'],
+          [6, '6'],
+          [7, '7'],
+          [8, '8'],
+        ]);
+      });
     });
 
     describe('ItemSeparatorComponent', () => {
@@ -412,6 +762,192 @@ describe('<FlatList>', () => {
           </rn-scrollView>,
         );
       });
+
+      describe('when it is not provided', () => {
+        // Every row is measured once. Then the rows between the ones that
+        // initialNumToRender keeps and the render window unmount, and so do the
+        // rows after the window. A spacer takes the place of both.
+        const HEADER_HEIGHT = 100;
+        const ROW_HEIGHT = 50;
+        const DATA = Array.from({length: 200}, (_, i) => ({key: String(i)}));
+
+        let contentHeight = 0;
+        let contentSizeChanges = 0;
+        let flatListRef = createRef<FlatList<{key: string}>>();
+        let root: Fantom.Root;
+        let timers: Fantom.TimerMock;
+
+        function render(
+          headerHeight: number,
+          firstRowHeight: number,
+          initialScrollIndex: ?number,
+        ) {
+          Fantom.runTask(() => {
+            root.render(
+              <FlatList
+                ref={flatListRef}
+                data={DATA}
+                extraData={firstRowHeight}
+                initialScrollIndex={initialScrollIndex}
+                onScrollToIndexFailed={() => {}}
+                windowSize={5}
+                ListHeaderComponent={<View style={{height: headerHeight}} />}
+                renderItem={({index}) => (
+                  <View
+                    style={{height: index === 0 ? firstRowHeight : ROW_HEIGHT}}
+                  />
+                )}
+                onContentSizeChange={(_, height) => {
+                  contentHeight = height;
+                  contentSizeChanges++;
+                }}
+              />,
+            );
+          });
+        }
+
+        // Delivers layout events and runs batched updates until the content size
+        // stops changing. Returns whether it did.
+        function settle(): boolean {
+          let quietSteps = 0;
+          for (let step = 0; step < 50 && quietSteps < 5; step++) {
+            const changesBefore = contentSizeChanges;
+            Fantom.flushAllNativeEvents();
+            timers.advanceTimersByTime(100);
+            quietSteps =
+              contentSizeChanges === changesBefore ? quietSteps + 1 : 0;
+          }
+          return quietSteps === 5;
+        }
+
+        function scrollTo(y: number) {
+          const scrollView = nullthrows(
+            flatListRef.current,
+          ).getNativeScrollRef();
+          Fantom.scrollTo(nullthrows(scrollView), {x: 0, y, zoomScale: 1});
+          expect(settle()).toBe(true);
+        }
+
+        beforeEach(() => {
+          contentHeight = 0;
+          contentSizeChanges = 0;
+          flatListRef = createRef();
+          timers = Fantom.installTimerMock();
+          root = Fantom.createRoot({viewportWidth: 400, viewportHeight: 500});
+        });
+
+        afterEach(() => {
+          timers.uninstall();
+          root.destroy();
+        });
+
+        for (const [change, headerHeight, firstRowHeight, startIndex] of [
+          ['the header grows', HEADER_HEIGHT + 40, ROW_HEIGHT, null],
+          ['the header shrinks', HEADER_HEIGHT - 40, ROW_HEIGHT, null],
+          ['the first row grows', HEADER_HEIGHT, ROW_HEIGHT + 40, null],
+          // The first rows are not kept then, so a spacer follows the header.
+          [
+            'the header of a list with initialScrollIndex grows',
+            HEADER_HEIGHT + 40,
+            ROW_HEIGHT,
+            100,
+          ],
+        ]) {
+          it(`settles at the right content height after ${change}`, () => {
+            render(HEADER_HEIGHT, ROW_HEIGHT, startIndex);
+            expect(settle()).toBe(true);
+            for (let y = 0; y < DATA.length * ROW_HEIGHT; y += 1000) {
+              scrollTo(y);
+            }
+            // The edge of the render window is inside of the part of a row that
+            // the change moves.
+            scrollTo(5020);
+
+            render(headerHeight, firstRowHeight, startIndex);
+
+            expect(settle()).toBe(true);
+            expect(contentHeight).toBe(
+              headerHeight + firstRowHeight + (DATA.length - 1) * ROW_HEIGHT,
+            );
+          });
+        }
+      });
+
+      describe('when there are spaces between the items', () => {
+        let timers: Fantom.TimerMock;
+
+        beforeEach(() => {
+          timers = Fantom.installTimerMock();
+        });
+
+        afterEach(() => {
+          timers.uninstall();
+        });
+
+        it('only unmounts the items outside of the window', () => {
+          const root = Fantom.createRoot({
+            viewportWidth: 400,
+            viewportHeight: 480,
+          });
+          const flatListRef = createRef<FlatList<{key: string}>>();
+          const mountedItems = new Set<number>();
+          const unmountedItems: Array<number> = [];
+          const Item = ({index}: Readonly<{index: number}>) => {
+            useEffect(() => {
+              mountedItems.add(index);
+              return () => {
+                mountedItems.delete(index);
+                unmountedItems.push(index);
+              };
+            }, [index]);
+            return <View style={{height: 100}} />;
+          };
+          Fantom.runTask(() => {
+            root.render(
+              <FlatList
+                ref={flatListRef}
+                data={Array.from({length: 100}, (_, i) => ({key: String(i)}))}
+                renderItem={({index}) => <Item index={index} />}
+                ItemSeparatorComponent={() => <View style={{height: 20}} />}
+                getItemLayout={(
+                  _data: ?Readonly<$ArrayLike<{key: string}>>,
+                  index: number,
+                ) => ({
+                  length: 100,
+                  offset: 120 * index,
+                  index,
+                })}
+                initialNumToRender={1}
+                windowSize={3}
+              />,
+            );
+          });
+
+          const scrollView = nullthrows(
+            nullthrows(flatListRef.current).getNativeScrollRef(),
+          );
+          const scrollTo = (y: number) => {
+            Fantom.scrollTo(scrollView, {x: 0, y, zoomScale: 1});
+            for (let i = 0; i < 100 && timers.getPendingTimerCount() > 0; i++) {
+              timers.runAllTimers();
+            }
+          };
+
+          // The viewport and the window around it start and end in an item.
+          scrollTo(120 * 40 + 50);
+          expect([...mountedItems].sort((a, b) => a - b)).toEqual([
+            0, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48,
+          ]);
+          unmountedItems.length = 0;
+
+          // They start and end between two items.
+          scrollTo(120 * 40 + 110);
+          expect([...mountedItems].sort((a, b) => a - b)).toEqual([
+            0, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49,
+          ]);
+          expect(unmountedItems).toEqual([36]);
+        });
+      });
     });
 
     describe('initialNumToRender', () => {
@@ -471,6 +1007,152 @@ describe('<FlatList>', () => {
         expect(typeof innerView).toBe('object');
         if (typeof innerView === 'object') {
           expect(innerView.children.length).toBeGreaterThan(2);
+        }
+      });
+    });
+
+    describe('windowSize', () => {
+      const mountedItems = new Set<number>();
+      let timers: Fantom.TimerMock;
+
+      function Item({
+        index,
+        style,
+      }: Readonly<{index: number, style: ViewStyle}>) {
+        useEffect(() => {
+          mountedItems.add(index);
+          return () => {
+            mountedItems.delete(index);
+          };
+        }, [index]);
+        return <View style={style} />;
+      }
+
+      function renderAllBatches() {
+        for (let i = 0; i < 100 && timers.getPendingTimerCount() > 0; i++) {
+          timers.runAllTimers();
+        }
+      }
+
+      beforeEach(() => {
+        mountedItems.clear();
+        timers = Fantom.installTimerMock();
+      });
+
+      afterEach(() => {
+        timers.uninstall();
+        jest.restoreAllMocks();
+      });
+
+      for (const isRTL of [false, true]) {
+        it(`unmounts the pages outside of the window when isRTL is ${String(isRTL)}`, () => {
+          jest.replaceProperty(I18nManager, 'isRTL', isRTL);
+          // This width has no exact number. Native layout rounds it and the
+          // positions of the pages, which leaves tiny holes between them.
+          const pageWidth = 1080 / 2.75;
+          const pageCount = 20;
+          const root = Fantom.createRoot({
+            devicePixelRatio: 2.75,
+            viewportHeight: 400,
+            viewportWidth: pageWidth,
+          });
+          const flatListRef = createRef<FlatList<{key: string}>>();
+          let contentWidth = 0;
+          Fantom.runTask(() => {
+            root.render(
+              <View style={{direction: isRTL ? 'rtl' : 'ltr', flex: 1}}>
+                <FlatList
+                  ref={flatListRef}
+                  data={Array.from({length: pageCount}, (_, i) => ({
+                    key: String(i),
+                  }))}
+                  horizontal={true}
+                  initialNumToRender={1}
+                  onContentSizeChange={width => {
+                    contentWidth = width;
+                  }}
+                  renderItem={({index}) => (
+                    <Item index={index} style={{width: pageWidth}} />
+                  )}
+                  windowSize={3}
+                />
+              </View>,
+            );
+          });
+
+          const scrollView = nullthrows(
+            nullthrows(flatListRef.current).getNativeScrollRef(),
+          );
+          const scrollToPage = (page: number) => {
+            const offset = page * pageWidth;
+            Fantom.scrollTo(scrollView, {
+              x: isRTL ? contentWidth - pageWidth - offset : offset,
+              y: 0,
+              zoomScale: 1,
+            });
+            renderAllBatches();
+          };
+
+          // Measure every page on the way to the last one.
+          for (let page = 1; page < pageCount; page++) {
+            scrollToPage(page);
+          }
+
+          for (let page = pageCount - 2; page > 0; page--) {
+            scrollToPage(page);
+
+            // The window has one page on each side of the visible one, and up
+            // to one more that only touches it. The first page is always there.
+            expect(mountedItems.has(page)).toBe(true);
+            expect(
+              [...mountedItems].filter(
+                index => index > 0 && Math.abs(index - page) > 2,
+              ),
+            ).toEqual([]);
+          }
+        });
+      }
+
+      it('mounts the items that a growing header moves into the viewport', () => {
+        const root = Fantom.createRoot({
+          viewportHeight: 400,
+          viewportWidth: 400,
+        });
+        const flatListRef = createRef<FlatList<{key: string}>>();
+        const data = Array.from({length: 100}, (_, i) => ({key: String(i)}));
+        const render = (headerHeight: number) => {
+          Fantom.runTask(() => {
+            root.render(
+              <FlatList
+                ref={flatListRef}
+                data={data}
+                ListHeaderComponent={<View style={{height: headerHeight}} />}
+                initialNumToRender={1}
+                renderItem={({index}) => (
+                  <Item index={index} style={{height: 100}} />
+                )}
+                windowSize={1}
+              />,
+            );
+          });
+        };
+
+        render(0);
+        const scrollView = nullthrows(
+          nullthrows(flatListRef.current).getNativeScrollRef(),
+        );
+        Fantom.scrollTo(scrollView, {x: 0, y: 2000, zoomScale: 1});
+        renderAllBatches();
+        expect(mountedItems.has(17)).toBe(false);
+        expect(mountedItems.has(20)).toBe(true);
+
+        // Only the mounted items get new positions. The space above them is no
+        // hole, it belongs to the items 17 to 19.
+        render(300);
+        Fantom.flushAllNativeEvents();
+        renderAllBatches();
+        for (const index of [17, 18, 19, 20]) {
+          expect(mountedItems.has(index)).toBe(true);
         }
       });
     });
@@ -732,6 +1414,150 @@ describe('<FlatList>', () => {
           Fantom.scrollTo(scrollView, {x: 0, y: 100});
 
           expect(onViewableItemsChanged).toHaveBeenCalled();
+        });
+
+        it('reports items at the next layout of any item after a drag starts', () => {
+          const root = Fantom.createRoot({
+            viewportWidth: 400,
+            viewportHeight: 200,
+          });
+          const onViewableItemsChanged = jest.fn();
+          const flatListRef = createRef<FlatList<{key: string}>>();
+          const lastItemRef = createRef<ResizableViewInstance>();
+          Fantom.runTask(() => {
+            root.render(
+              <FlatList
+                ref={flatListRef}
+                data={Array.from({length: 5}, (_, i) => ({key: String(i)}))}
+                renderItem={({index}) => (
+                  <ResizableView ref={index === 4 ? lastItemRef : null} />
+                )}
+                viewabilityConfig={{
+                  itemVisiblePercentThreshold: 50,
+                  waitForInteraction: true,
+                }}
+                onViewableItemsChanged={onViewableItemsChanged}
+              />,
+            );
+          });
+          Fantom.dispatchNativeEvent(
+            nullthrows(nullthrows(flatListRef.current).getNativeScrollRef()),
+            'scrollBeginDrag',
+            {contentOffset: {x: 0, y: 0}},
+          );
+
+          // The last item stays below the viewport.
+          Fantom.runTask(() => nullthrows(lastItemRef.current).setHeight(200));
+          Fantom.flushAllNativeEvents();
+
+          expect(onViewableItemsChanged).toHaveBeenCalledTimes(1);
+          expect(
+            onViewableItemsChanged.mock.calls[0][0].viewableItems.map(
+              (item: {key: string, ...}) => item.key,
+            ),
+          ).toEqual(['0', '1']);
+        });
+      });
+
+      describe('when content above the items changes', () => {
+        const DATA = Array.from({length: 200}, (_, i) => ({key: String(i)}));
+
+        let flatListRef = createRef<FlatList<{key: string}>>();
+        let headerRef = createRef<ResizableViewInstance>();
+        let keyExtractor = jest.fn((item: {key: string}) => item.key);
+        let root: Fantom.Root;
+        let timers: Fantom.TimerMock;
+        let viewableKeys: Array<string> = [];
+
+        function setHeaderHeight(height: number) {
+          Fantom.runTask(() => nullthrows(headerRef.current).setHeight(height));
+          Fantom.flushAllNativeEvents();
+        }
+
+        function render(data: Array<{key: string}>) {
+          Fantom.runTask(() => {
+            root.render(
+              <FlatList
+                ref={flatListRef}
+                data={data}
+                initialNumToRender={DATA.length}
+                keyExtractor={keyExtractor}
+                renderItem={() => <View style={{height: 20}} />}
+                ListHeaderComponent={<ResizableView ref={headerRef} />}
+                viewabilityConfig={{itemVisiblePercentThreshold: 50}}
+                onViewableItemsChanged={({viewableItems}) => {
+                  viewableKeys = viewableItems.map(item => item.key);
+                }}
+              />,
+            );
+          });
+          Fantom.flushAllNativeEvents();
+        }
+
+        beforeEach(() => {
+          flatListRef = createRef();
+          headerRef = createRef();
+          keyExtractor = jest.fn(item => item.key);
+          viewableKeys = [];
+          // The list also looks for viewable items in a timer.
+          timers = Fantom.installTimerMock();
+          root = Fantom.createRoot({viewportWidth: 400, viewportHeight: 200});
+          render(DATA);
+          Fantom.scrollTo(
+            nullthrows(nullthrows(flatListRef.current).getNativeScrollRef()),
+            {x: 0, y: 2005},
+          );
+        });
+
+        afterEach(() => {
+          timers.uninstall();
+          root.destroy();
+        });
+
+        it('reports the items that move into and out of the viewport', () => {
+          expect(viewableKeys).toEqual(
+            DATA.slice(95, 105).map(item => item.key),
+          );
+
+          setHeaderHeight(200);
+          expect(viewableKeys).toEqual(
+            DATA.slice(90, 100).map(item => item.key),
+          );
+
+          setHeaderHeight(100);
+          expect(viewableKeys).toEqual(
+            DATA.slice(95, 105).map(item => item.key),
+          );
+        });
+
+        it('does not look for viewable items after the layout of each item outside of the viewport', () => {
+          keyExtractor.mockClear();
+
+          setHeaderHeight(200);
+
+          // It would be more than 20,000 with a search for each item.
+          expect(keyExtractor.mock.calls.length).toBeLessThan(5000);
+        });
+
+        it('reports the items that an inserted item moves into and out of the viewport', () => {
+          render([{key: 'new'}, ...DATA]);
+          expect(viewableKeys).toEqual(
+            DATA.slice(94, 104).map(item => item.key),
+          );
+
+          render(DATA);
+          expect(viewableKeys).toEqual(
+            DATA.slice(95, 105).map(item => item.key),
+          );
+        });
+
+        it('does not look for viewable items after the layout of each item that an inserted item moves', () => {
+          keyExtractor.mockClear();
+
+          render([{key: 'new'}, ...DATA]);
+
+          // It would be more than 20,000 with a search for each item.
+          expect(keyExtractor.mock.calls.length).toBeLessThan(8000);
         });
       });
     });

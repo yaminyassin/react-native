@@ -68,6 +68,11 @@ export interface Spec extends TurboModule {
     nativeNodeReference: unknown /* NativeNodeReference */,
   ) => unknown; /* ?InstanceHandle */
 
+  readonly getRelatedNode?: (
+    nativeNodeReference: unknown /* NativeNodeReference */,
+    relation: string,
+  ) => unknown; /* ?InstanceHandle */
+
   readonly isConnected: (
     nativeNodeReference: unknown /* NativeNodeReference */,
   ) => boolean;
@@ -172,6 +177,9 @@ export interface Spec extends TurboModule {
   ) => void;
 }
 
+export type NodeRelation =
+  'firstChild' | 'lastChild' | 'nextSibling' | 'previousSibling';
+
 // This is the actual interface of this module, but the native module codegen
 // isn't expressive enough yet.
 export interface RefinedSpec {
@@ -223,6 +231,19 @@ export interface RefinedSpec {
    */
   readonly getParentNode: (
     nativeNodeReference: NativeNodeReference,
+  ) => ?InstanceHandle;
+
+  /**
+   * Finds a single child or sibling of the given node, without creating the
+   * list of all of them.
+   *
+   * It returns `null` if there is no such node in the current revision of an
+   * active shadow tree, and `undefined` if the answer depends on a node without
+   * an instance handle (use `getChildNodes` in that case).
+   */
+  readonly getRelatedNode?: (
+    nativeNodeReference: NativeNodeReference,
+    relation: NodeRelation,
   ) => ?InstanceHandle;
 
   /**

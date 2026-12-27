@@ -350,6 +350,29 @@ describe('AbortController', () => {
       expect(signal.reason).toBe(reason);
     });
 
+    it('should abort whatever the listeners of the provided signals do', () => {
+      const source = new AbortController();
+      const calls: Array<string> = [];
+      const signal = AbortSignal.any([source.signal]);
+      const signalOfSignal = AbortSignal.any([signal, source.signal]);
+      source.signal.addEventListener('abort', event => {
+        event.stopImmediatePropagation();
+        calls.push('first');
+        expect(signal.aborted).toBe(true);
+        expect(signalOfSignal.reason).toBe('reason');
+      });
+      signal.onabort = () => {
+        calls.push('any');
+      };
+      signalOfSignal.onabort = () => {
+        calls.push('any of any');
+      };
+
+      source.abort('reason');
+
+      expect(calls).toEqual(['first', 'any', 'any of any']);
+    });
+
     it('should abort immediately if one of the provided signals is already aborted', () => {
       const first = new AbortController();
       const second = new AbortController();

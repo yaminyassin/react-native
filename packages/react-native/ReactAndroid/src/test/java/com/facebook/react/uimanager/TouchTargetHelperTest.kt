@@ -11,14 +11,19 @@ import android.content.Context
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import com.facebook.react.bridge.JavaOnlyArray
+import com.facebook.react.bridge.JavaOnlyMap
 import com.facebook.react.internal.featureflags.ReactNativeFeatureFlagsForTests
 import com.facebook.react.views.view.ReactViewGroup
+import com.facebook.react.views.view.ReactViewManager
+import com.facebook.testutils.shadows.ShadowSoLoader
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
 
 /**
  * Regression tests for facebook/react-native#50797: a view with a non-invertible transform (e.g.
@@ -144,6 +149,23 @@ class TouchTargetHelperTest {
     val coldTag = TouchTargetHelper.findTargetTagForTouch(100f, 100f, root)
 
     assertThat(coldTag).isEqualTo(ROOT_TAG)
+  }
+
+  @Test
+  @Config(shadows = [ShadowSoLoader::class])
+  fun skewedChild_receivesTouchesWhereItIsDrawn() {
+    DisplayMetricsHolder.initDisplayMetricsIfNotInitialized(context)
+    val child = ReactViewGroup(context)
+    child.id = CHILD_TAG
+    root.addView(child)
+    child.layout(0, 0, 100, 100)
+    fun findTag(x: Float) = TouchTargetHelper.findTargetTagForTouch(x, 90f, root)
+    assertThat(listOf(findTag(20f), findTag(120f))).containsExactly(CHILD_TAG, ROOT_TAG)
+
+    val skew = JavaOnlyArray.of(JavaOnlyMap.of("skewX", "45deg"))
+    ReactViewManager()
+        .updateProperties(child, ReactStylesDiffMap(JavaOnlyMap.of("transform", skew)))
+    assertThat(listOf(findTag(20f), findTag(120f))).containsExactly(ROOT_TAG, CHILD_TAG)
   }
 
   @Test

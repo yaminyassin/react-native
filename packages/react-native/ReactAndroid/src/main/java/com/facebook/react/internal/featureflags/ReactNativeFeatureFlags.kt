@@ -4,7 +4,7 @@
  * This source code is licensed under the MIT license found in the
  * LICENSE file in the root directory of this source tree.
  *
- * @generated SignedSource<<f5bc17acbc423a770ffcff24f5069454>>
+ * @generated SignedSource<<10a61e2acb208d23b36819e7acae8a23>>
  */
 
 /**
@@ -253,6 +253,12 @@ public object ReactNativeFeatureFlags {
   public fun enableImageTransparentTintColor(): Boolean = accessor.enableImageTransparentTintColor()
 
   /**
+   * Send the events of a commit on Android (`onLayout`) as soon as the commit is mounted and JavaScript has nothing else to do, instead of with the next frame.
+   */
+  @JvmStatic
+  public fun enableImmediateLayoutEventBeatAndroid(): Boolean = accessor.enableImmediateLayoutEventBeatAndroid()
+
+  /**
    * Dispatches state updates for content offset changes synchronously on the main thread.
    */
   @JvmStatic
@@ -377,6 +383,12 @@ public object ReactNativeFeatureFlags {
    */
   @JvmStatic
   public fun enableResizeObserverByDefault(): Boolean = accessor.enableResizeObserverByDefault()
+
+  /**
+   * Derive W3C pointer events in the shared pointer events backend, on platforms that send it their pointer input.
+   */
+  @JvmStatic
+  public fun enableSharedPointerEventsBackend(): Boolean = accessor.enableSharedPointerEventsBackend()
 
   /**
    * When enabled, it will use SwiftUI for filter effects like blur on iOS.

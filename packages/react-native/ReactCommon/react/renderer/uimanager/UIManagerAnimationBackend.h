@@ -35,6 +35,17 @@ class UIManagerAnimationBackend {
   virtual void stop(CallbackId callbackId) = 0;
   virtual void clearRegistry(SurfaceId surfaceId) = 0;
   virtual void clearRegistryOnSurfaceStop(SurfaceId surfaceId) = 0;
+
+  /*
+   * Increases with each call of `clearRegistry`, so with each commit of React.
+   * After that, React can replace an animated prop with an older value. A
+   * client that skips unchanged props has to push them again.
+   */
+  virtual uint32_t getRegistryClearCount() const
+  {
+    return 0;
+  }
+
   virtual void trigger() = 0;
   virtual void pushAnimationMutations(const Callback &callback) = 0;
   virtual void registerJSInvoker(std::shared_ptr<CallInvoker> jsInvoker) = 0;

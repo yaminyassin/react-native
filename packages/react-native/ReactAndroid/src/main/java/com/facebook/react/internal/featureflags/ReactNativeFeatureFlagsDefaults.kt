@@ -4,7 +4,7 @@
  * This source code is licensed under the MIT license found in the
  * LICENSE file in the root directory of this source tree.
  *
- * @generated SignedSource<<395e9b9a27296d51539ce95cc63c8c59>>
+ * @generated SignedSource<<fb03489e4d9731b50af39c9e9651c164>>
  */
 
 /**
@@ -97,6 +97,8 @@ public open class ReactNativeFeatureFlagsDefaults : ReactNativeFeatureFlagsProvi
 
   override fun enableImageTransparentTintColor(): Boolean = false
 
+  override fun enableImmediateLayoutEventBeatAndroid(): Boolean = true
+
   override fun enableImmediateUpdateModeForContentOffsetChanges(): Boolean = false
 
   override fun enableImmediateUpdateModeForScrollContentView(): Boolean = false
@@ -138,6 +140,8 @@ public open class ReactNativeFeatureFlagsDefaults : ReactNativeFeatureFlagsProvi
   override fun enablePropsUpdateReconciliationAndroid(): Boolean = false
 
   override fun enableResizeObserverByDefault(): Boolean = false
+
+  override fun enableSharedPointerEventsBackend(): Boolean = false
 
   override fun enableSwiftUIBasedFilters(): Boolean = true
 

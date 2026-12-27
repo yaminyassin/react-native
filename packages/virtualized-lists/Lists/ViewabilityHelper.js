@@ -272,6 +272,13 @@ class ViewabilityHelper {
   }
 
   /**
+   * Returns the index of the last viewable item, or 0 if there is none
+   */
+  __getLastViewableIndex(): number {
+    return this._viewableIndices[this._viewableIndices.length - 1] ?? 0;
+  }
+
+  /**
    * clean-up cached _viewableIndices to evaluate changed items on next update
    */
   resetViewableIndices() {

@@ -15,6 +15,7 @@ import type HTMLCollection from '../oldstylecollections/HTMLCollection';
 import type {ReactNativeDocumentInstanceHandle} from './internals/ReactNativeDocumentInstanceHandle';
 import type ReactNativeElement from './ReactNativeElement';
 
+import * as ReactNativeFeatureFlags from '../../../featureflags/ReactNativeFeatureFlags';
 import setWebInterfaceToStringTag from '../../webidl/setWebInterfaceToStringTag';
 import withIllegalConstructor, {
   getInternalConstructor,
@@ -172,5 +173,11 @@ export default withIllegalConstructor(
   'Document',
   'Nodes cannot be imperatively created in React Native',
 ) as typeof ReactNativeDocument;
+
+if (ReactNativeFeatureFlags.enableSharedPointerEventsBackend()) {
+  require('../../pointerevents/internals/PointerEventHandlerAttributes').installPointerEventHandlerAttributes(
+    ReactNativeDocument.prototype,
+  );
+}
 
 setWebInterfaceToStringTag(ReactNativeDocument.prototype, 'Document');

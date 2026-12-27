@@ -47,6 +47,8 @@ NSString *const RCTNetworkingPHUploadHackScheme = @"ph-upload";
   NSMutableData *_multipartBody;
   RCTHTTPQueryResult _callback;
   NSString *_boundary;
+  BOOL _isProcessingParts;
+  BOOL _shouldProcessNextPart;
 }
 
 static NSString *RCTGenerateFormBoundary()
@@ -96,11 +98,29 @@ static NSString *RCTGenerateFormBoundary()
     }
   }
 
-  return [_networker processDataForHTTPQuery:_parts[0]
-                           devToolsRequestId:devToolsRequestId
-                                    callback:^(NSError *error, NSDictionary<NSString *, id> *result) {
-                                      return [self handleResult:result error:error devToolsRequestId:devToolsRequestId];
-                                    }];
+  return [self processPartsWithDevToolsRequestId:devToolsRequestId];
+}
+
+/**
+ * Text, base64 and blob parts are ready before `processDataForHTTPQuery:` returns. Going on with the next part inside
+ * their callback would nest the calls and overflow the stack for a form with many parts, so this loop does it.
+ */
+- (RCTURLRequestCancellationBlock)processPartsWithDevToolsRequestId:(NSString *)devToolsRequestId
+{
+  RCTURLRequestCancellationBlock cancellationBlock;
+  _isProcessingParts = YES;
+  do {
+    _shouldProcessNextPart = NO;
+    cancellationBlock = [_networker processDataForHTTPQuery:_parts[0]
+                                          devToolsRequestId:devToolsRequestId
+                                                   callback:^(NSError *error, NSDictionary<NSString *, id> *result) {
+                                                     return [self handleResult:result
+                                                                         error:error
+                                                             devToolsRequestId:devToolsRequestId];
+                                                   }];
+  } while (_shouldProcessNextPart);
+  _isProcessingParts = NO;
+  return cancellationBlock;
 }
 
 - (RCTURLRequestCancellationBlock)handleResult:(NSDictionary<NSString *, id> *)result
@@ -135,11 +155,11 @@ static NSString *RCTGenerateFormBoundary()
 
   [_parts removeObjectAtIndex:0];
   if (_parts.count) {
-    return [_networker processDataForHTTPQuery:_parts[0]
-                             devToolsRequestId:devToolsRequestId
-                                      callback:^(NSError *err, NSDictionary<NSString *, id> *res) {
-                                        return [self handleResult:res error:err devToolsRequestId:devToolsRequestId];
-                                      }];
+    if (_isProcessingParts) {
+      _shouldProcessNextPart = YES;
+      return nil;
+    }
+    return [self processPartsWithDevToolsRequestId:devToolsRequestId];
   }
 
   // We've processed the last item. Finish and return.
@@ -308,7 +328,7 @@ RCT_EXPORT_MODULE()
 
 - (RCTURLRequestCancellationBlock)buildRequest:(NSDictionary<NSString *, id> *)query
                              devToolsRequestId:(NSString *)devToolsRequestId
-                               completionBlock:(void (^)(NSURLRequest *request))block
+                               completionBlock:(void (^)(NSURLRequest *request, NSError *bodyError))block
 {
   RCTAssertThread(_methodQueue, @"buildRequest: must be called on request queue");
 
@@ -341,8 +361,10 @@ RCT_EXPORT_MODULE()
                      devToolsRequestId:devToolsRequestId
                               callback:^(NSError *error, NSDictionary<NSString *, id> *result) {
                                 if (error) {
-                                  RCTLogError(@"Error processing request body: %@", error);
-                                  // Ideally we'd circle back to JS here and notify an error/abort on the request.
+                                  RCTLogWarn(@"Error processing request body: %@", error);
+                                  dispatch_async(self->_methodQueue, ^{
+                                    block(request, error);
+                                  });
                                   return (RCTURLRequestCancellationBlock)nil;
                                 }
                                 request.HTTPBody = result[@"body"];
@@ -371,7 +393,7 @@ RCT_EXPORT_MODULE()
                                 }
 
                                 dispatch_async(self->_methodQueue, ^{
-                                  block(request);
+                                  block(request, nil);
                                 });
 
                                 return (RCTURLRequestCancellationBlock)nil;
@@ -445,6 +467,10 @@ RCT_EXPORT_MODULE()
                                  data ? @{@"body" : data, @"contentType" : RCTNullIfNil(response.MIMEType)} : nil);
                            });
                          }];
+    if (!task) {
+      NSString *message = [NSString stringWithFormat:@"No suitable URL request handler found for %@", request.URL];
+      return callback(RCTErrorWithMessage(message), nil);
+    }
 
     [task start];
 
@@ -587,6 +613,7 @@ RCT_EXPORT_MODULE()
 }
 
 - (void)sendRequest:(NSURLRequest *)request
+             bodyError:(NSError *)bodyError
           responseType:(NSString *)responseType
     incrementalUpdates:(BOOL)incrementalUpdates
         responseSender:(RCTResponseSenderBlock)responseSender
@@ -713,6 +740,13 @@ RCT_EXPORT_MODULE()
     [RCTInspectorNetworkReporter reportConnectionTiming:task.devToolsRequestId request:task.request];
   }
 
+  if (bodyError) {
+    // There is nothing to send, so the task ends without a start (and without a token). JavaScript has the request ID
+    // by now, and only then it accepts the error.
+    [task URLRequest:nil didCompleteWithError:bodyError];
+    return;
+  }
+
   [task start];
 }
 
@@ -816,10 +850,11 @@ RCT_EXPORT_MODULE()
     // loading a large file to build the request body
     [self buildRequest:queryDict
         devToolsRequestId:devToolsRequestId
-          completionBlock:^(NSURLRequest *request) {
+          completionBlock:^(NSURLRequest *request, NSError *bodyError) {
             NSString *responseType = [RCTConvert NSString:queryDict[@"responseType"]];
             BOOL incrementalUpdates = [RCTConvert BOOL:queryDict[@"incrementalUpdates"]];
             [self sendRequest:request
+                         bodyError:bodyError
                       responseType:responseType
                 incrementalUpdates:incrementalUpdates
                     responseSender:responseSender

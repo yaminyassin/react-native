@@ -110,6 +110,37 @@ interface Spec extends TurboModule {
     shadowNode: unknown /* ShadowNode */,
     options: ScrollOptions,
   ) => void;
+  pauseMounting: (surfaceId: RootTag) => void;
+  resumeMounting: (surfaceId: RootTag) => void;
+  findHitPathAtPoint: (
+    surfaceId: RootTag,
+    x: number,
+    y: number,
+  ) => Array<number>;
+  submitPointerSample: (
+    surfaceId: RootTag,
+    targetTag: ?number,
+    isCancelled: boolean,
+    init: unknown,
+  ) => void;
+  canPanWithPointer: (
+    pointerId: number,
+    viewTag: number,
+    distanceX: number,
+    distanceY: number,
+  ) => boolean;
+  enqueueNativeEventOnTag: (
+    surfaceId: RootTag,
+    tag: number,
+    type: string,
+    payload?: unknown,
+    category?: NativeEventCategory,
+    isUnique?: boolean,
+  ) => void;
+  startNativeEventLog: () => void;
+  stopNativeEventLog: () => void;
+  takeNativeEventLog: () => Array<UnsafeObject>;
+  setNativeEventLogThreadRole: (role: string) => void;
   enqueueModalSizeUpdate: (
     shadowNode: unknown /* ShadowNode */,
     height: number,

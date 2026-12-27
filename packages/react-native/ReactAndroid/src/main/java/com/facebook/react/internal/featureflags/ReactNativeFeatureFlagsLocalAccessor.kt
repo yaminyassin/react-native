@@ -4,7 +4,7 @@
  * This source code is licensed under the MIT license found in the
  * LICENSE file in the root directory of this source tree.
  *
- * @generated SignedSource<<fe48ce9adcd4762a4be791af67d86007>>
+ * @generated SignedSource<<75e4296ebad35c08aca5fca5f677cc50>>
  */
 
 /**
@@ -61,6 +61,7 @@ internal class ReactNativeFeatureFlagsLocalAccessor : ReactNativeFeatureFlagsAcc
   private var enableImagePrefetchingAndroidCache: Boolean? = null
   private var enableImagePrepareForDisplayIOSCache: Boolean? = null
   private var enableImageTransparentTintColorCache: Boolean? = null
+  private var enableImmediateLayoutEventBeatAndroidCache: Boolean? = null
   private var enableImmediateUpdateModeForContentOffsetChangesCache: Boolean? = null
   private var enableImmediateUpdateModeForScrollContentViewCache: Boolean? = null
   private var enableImperativeEventsCache: Boolean? = null
@@ -82,6 +83,7 @@ internal class ReactNativeFeatureFlagsLocalAccessor : ReactNativeFeatureFlagsAcc
   private var enablePreparedTextLayoutCache: Boolean? = null
   private var enablePropsUpdateReconciliationAndroidCache: Boolean? = null
   private var enableResizeObserverByDefaultCache: Boolean? = null
+  private var enableSharedPointerEventsBackendCache: Boolean? = null
   private var enableSwiftUIBasedFiltersCache: Boolean? = null
   private var enableTimerSleepAndroidCache: Boolean? = null
   private var enableViewCullingCache: Boolean? = null
@@ -506,6 +508,16 @@ internal class ReactNativeFeatureFlagsLocalAccessor : ReactNativeFeatureFlagsAcc
     return cached
   }
 
+  override fun enableImmediateLayoutEventBeatAndroid(): Boolean {
+    var cached = enableImmediateLayoutEventBeatAndroidCache
+    if (cached == null) {
+      cached = currentProvider.enableImmediateLayoutEventBeatAndroid()
+      accessedFeatureFlags.add("enableImmediateLayoutEventBeatAndroid")
+      enableImmediateLayoutEventBeatAndroidCache = cached
+    }
+    return cached
+  }
+
   override fun enableImmediateUpdateModeForContentOffsetChanges(): Boolean {
     var cached = enableImmediateUpdateModeForContentOffsetChangesCache
     if (cached == null) {
@@ -712,6 +724,16 @@ internal class ReactNativeFeatureFlagsLocalAccessor : ReactNativeFeatureFlagsAcc
       cached = currentProvider.enableResizeObserverByDefault()
       accessedFeatureFlags.add("enableResizeObserverByDefault")
       enableResizeObserverByDefaultCache = cached
+    }
+    return cached
+  }
+
+  override fun enableSharedPointerEventsBackend(): Boolean {
+    var cached = enableSharedPointerEventsBackendCache
+    if (cached == null) {
+      cached = currentProvider.enableSharedPointerEventsBackend()
+      accessedFeatureFlags.add("enableSharedPointerEventsBackend")
+      enableSharedPointerEventsBackendCache = cached
     }
     return cached
   }

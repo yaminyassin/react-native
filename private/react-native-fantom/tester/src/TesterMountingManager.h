@@ -13,6 +13,8 @@
 #include <react/renderer/uimanager/IMountingManager.h>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
+#include <vector>
 
 #include "render/RenderOutput.h"
 #include "render/TextLayout.h"
@@ -25,6 +27,26 @@ class TesterMountingManager : public IMountingManager {
   TesterMountingManager(std::function<void(SurfaceId)> &&onAfterMount);
 
   void executeMount(SurfaceId surfaceId, MountingTransaction &&mountingTransaction) override;
+
+  /*
+   * While mounting is paused for a surface, its transactions are kept and
+   * neither applied to the view tree nor reported as mounted: the shadow tree
+   * moves on and the mounted tree stays behind, as it does on a device between
+   * a commit and the next frame.
+   */
+  void pauseMounting(SurfaceId surfaceId);
+
+  /*
+   * Applies the transactions that were kept, in order, and reports the mount.
+   */
+  void resumeMounting(SurfaceId surfaceId);
+
+  /*
+   * Forgets the transactions that were kept, for a surface that is stopping.
+   */
+  void discardPausedMounting(SurfaceId surfaceId);
+
+  bool isMountingPaused(SurfaceId surfaceId) const;
 
   void dispatchCommand(const ShadowView &shadowView, const std::string &commandName, const folly::dynamic &args)
       override;
@@ -61,7 +83,11 @@ class TesterMountingManager : public IMountingManager {
   }
 
  private:
+  void mount(SurfaceId surfaceId, const MountingTransaction &mountingTransaction);
+
   std::function<void(SurfaceId)> onAfterMount_;
+  std::unordered_set<SurfaceId> pausedSurfaces_;
+  std::unordered_map<SurfaceId, std::vector<MountingTransaction>> pausedTransactions_;
   std::unordered_map<SurfaceId, StubViewTree> viewTrees_;
   std::unordered_map<Tag, folly::dynamic> viewDirectManipulationProps_;
   std::unordered_map<Tag, folly::dynamic> viewFabricUpdateProps_;

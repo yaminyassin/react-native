@@ -37,6 +37,7 @@ namespace facebook::react {
 
 class LazyShadowTreeRevisionConsistencyManager;
 class LeakChecker;
+class PointerEventsBackend;
 class ShadowTreeRevisionConsistencyManager;
 class ShadowTreeRevisionProvider;
 class UIManagerBinding;
@@ -71,6 +72,13 @@ class UIManager final : public ShadowTreeDelegate {
    */
   void unstable_setAnimationBackend(std::shared_ptr<UIManagerAnimationBackend> animationBackend);
   std::weak_ptr<UIManagerAnimationBackend> unstable_getAnimationBackend();
+
+  /**
+   * Sets and gets the processor of W3C pointer events, which takes the pointer
+   * input of the platform. `nullptr` when it is off.
+   */
+  void setPointerEventsBackend(std::shared_ptr<PointerEventsBackend> pointerEventsBackend);
+  std::shared_ptr<PointerEventsBackend> getPointerEventsBackend() const;
 
   /**
    * Execute stopSurface on any UIManagerAnimationDelegate.
@@ -281,6 +289,7 @@ class UIManager final : public ShadowTreeDelegate {
   std::unique_ptr<LazyShadowTreeRevisionConsistencyManager> lazyShadowTreeRevisionConsistencyManager_;
 
   std::shared_ptr<UIManagerAnimationBackend> animationBackend_;
+  std::shared_ptr<PointerEventsBackend> pointerEventsBackend_;
 };
 
 } // namespace facebook::react

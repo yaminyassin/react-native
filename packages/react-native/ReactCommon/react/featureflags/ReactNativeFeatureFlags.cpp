@@ -4,7 +4,7 @@
  * This source code is licensed under the MIT license found in the
  * LICENSE file in the root directory of this source tree.
  *
- * @generated SignedSource<<b5e2c6af0efb00fcdd595eb364d1210e>>
+ * @generated SignedSource<<c53d94cc22d73403370d74922ea1ad31>>
  */
 
 /**
@@ -174,6 +174,10 @@ bool ReactNativeFeatureFlags::enableImageTransparentTintColor() {
   return getAccessor().enableImageTransparentTintColor();
 }
 
+bool ReactNativeFeatureFlags::enableImmediateLayoutEventBeatAndroid() {
+  return getAccessor().enableImmediateLayoutEventBeatAndroid();
+}
+
 bool ReactNativeFeatureFlags::enableImmediateUpdateModeForContentOffsetChanges() {
   return getAccessor().enableImmediateUpdateModeForContentOffsetChanges();
 }
@@ -256,6 +260,10 @@ bool ReactNativeFeatureFlags::enablePropsUpdateReconciliationAndroid() {
 
 bool ReactNativeFeatureFlags::enableResizeObserverByDefault() {
   return getAccessor().enableResizeObserverByDefault();
+}
+
+bool ReactNativeFeatureFlags::enableSharedPointerEventsBackend() {
+  return getAccessor().enableSharedPointerEventsBackend();
 }
 
 bool ReactNativeFeatureFlags::enableSwiftUIBasedFilters() {

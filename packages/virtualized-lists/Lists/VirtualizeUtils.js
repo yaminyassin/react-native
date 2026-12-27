@@ -53,9 +53,32 @@ export function elementsThatOverlapOffsets(
         break;
       }
     }
+
+    // The offset is between two frames. `getItemLayout` has the position of every item, so the
+    // second one is the first item after the offset. Without it, native layout rounds the positions,
+    // so there can be a tiny hole between frames that touch each other. A larger space can also mean
+    // that one of them has moved since it was measured.
+    if (
+      result[offsetIndex] == null &&
+      left > 0 &&
+      left < itemCount &&
+      (props.getItemLayout != null || spaceBefore(left, props, listMetrics) < 1)
+    ) {
+      result[offsetIndex] = left;
+    }
   }
 
   return result;
+}
+
+function spaceBefore(
+  index: number,
+  props: CellMetricProps,
+  listMetrics: ListMetricsAggregator,
+): number {
+  const previous = listMetrics.getCellMetricsApprox(index - 1, props);
+  const item = listMetrics.getCellMetricsApprox(index, props);
+  return item.offset - (previous.offset + previous.length);
 }
 
 /**

@@ -207,6 +207,7 @@ Pod::Spec.new do |s|
     ss.dependency             "React-performancecdpmetrics"
     ss.dependency             "React-performancetimeline"
     ss.dependency             "React-Fabric/observers/events"
+    ss.dependency             "React-Fabric/pointerevents"
   end
 
   s.subspec "imagemanager" do |ss|
@@ -253,6 +254,15 @@ Pod::Spec.new do |s|
       sss.exclude_files        = "react/renderer/observers/resize/tests"
       sss.header_dir           = "react/renderer/observers/resize"
     end
+  end
+
+  s.subspec "pointerevents" do |ss|
+    ss.dependency             "React-Fabric/coreUmbrella"
+    ss.dependency             "React-Fabric/components/viewUmbrella"
+    ss.dependency             "React-timing"
+    ss.source_files         = podspec_sources("react/renderer/pointerevents/**/*.{m,mm,cpp,h}", "react/renderer/pointerevents/**/*.h")
+    ss.exclude_files        = "react/renderer/pointerevents/tests"
+    ss.header_dir           = "react/renderer/pointerevents"
   end
 
   s.subspec "telemetry" do |ss|

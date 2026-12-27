@@ -8,6 +8,7 @@
 package com.facebook.react.fabric.mounting
 
 import com.facebook.react.fabric.mounting.MountItemDispatcher.ItemDispatchListener
+import com.facebook.react.fabric.mounting.mountitems.DispatchCommandMountItem
 import com.facebook.react.fabric.mounting.mountitems.MountItem
 import com.facebook.react.internal.featureflags.ReactNativeFeatureFlags
 import com.facebook.react.internal.featureflags.ReactNativeFeatureFlagsDefaults
@@ -49,6 +50,24 @@ class MountItemDispatcherTest {
 
     assertThat(item.executed).isTrue()
     assertThat(dispatchListener.didDispatchCount).isEqualTo(1)
+  }
+
+  @Test
+  fun hasUnmountedItems_isTrueUntilTheDispatchEnds() {
+    dispatcher.addPreAllocateMountItem(RecordingMountItem())
+    assertThat(dispatcher.hasUnmountedItems()).isFalse()
+
+    var hasUnmountedItemsDuringDispatch = false
+    dispatcher.addMountItem(
+        RecordingMountItem(
+            onExecute = { hasUnmountedItemsDuringDispatch = dispatcher.hasUnmountedItems() }
+        )
+    )
+    assertThat(dispatcher.hasUnmountedItems()).isTrue()
+
+    dispatcher.tryDispatchMountItems()
+    assertThat(hasUnmountedItemsDuringDispatch).isTrue()
+    assertThat(dispatcher.hasUnmountedItems()).isFalse()
   }
 
   /**
@@ -141,6 +160,22 @@ class MountItemDispatcherTest {
     assertThat(followUpItem.executed).isTrue()
   }
 
+  @Test
+  fun queuedItems_notifyTheListener() {
+    dispatcher.addMountItem(RecordingMountItem())
+    dispatcher.addPreAllocateMountItem(RecordingMountItem())
+    dispatcher.addViewCommandMountItem(
+        object : DispatchCommandMountItem() {
+          override fun execute(mountingManager: MountingManager) = Unit
+
+          override fun getSurfaceId(): Int = 1
+        }
+    )
+    dispatcher.addSurfaceIdToPull(1)
+
+    assertThat(dispatchListener.itemsQueuedCount).isEqualTo(4)
+  }
+
   private fun enableFollowUpMountItemDispatch() {
     ReactNativeFeatureFlags.override(
         object : ReactNativeFeatureFlagsDefaults() {
@@ -168,6 +203,9 @@ class MountItemDispatcherTest {
     var didDispatchCount: Int = 0
       private set
 
+    var itemsQueuedCount: Int = 0
+      private set
+
     override fun willMountItems(mountItems: List<MountItem>?) = Unit
 
     override fun didMountItems(mountItems: List<MountItem>?) = Unit
@@ -178,7 +216,9 @@ class MountItemDispatcherTest {
 
     override fun pullTransaction(surfaceId: Int) = Unit
 
-    override fun onItemsQueued() = Unit
+    override fun onItemsQueued() {
+      itemsQueuedCount++
+    }
   }
 
   // isTracing() is a native method; its JNI library isn't loaded in JVM tests, so return false and

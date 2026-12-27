@@ -101,6 +101,7 @@ class BaseViewProps : public YogaStylableProps, public AccessibilityProps {
 
   // Events
   PointerEventsMode pointerEvents{};
+  TouchAction touchAction{TouchAction::Auto};
   EdgeInsets hitSlop{};
   bool onLayout{};
   bool onSafeAreaInsetsChange{};

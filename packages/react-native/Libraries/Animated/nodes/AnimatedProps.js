@@ -21,7 +21,7 @@ import {findNodeHandle} from '../../ReactNative/RendererProxy';
 import flattenStyle from '../../StyleSheet/flattenStyle';
 import {AnimatedEvent} from '../AnimatedEvent';
 import AnimatedNode from './AnimatedNode';
-import AnimatedObject from './AnimatedObject';
+import AnimatedObject, {isPlainObject} from './AnimatedObject';
 import AnimatedStyle from './AnimatedStyle';
 import invariant from 'invariant';
 
@@ -37,8 +37,9 @@ type TargetView = {
 type TargetViewInstance = React.ElementRef<React.ElementType>;
 
 function createAnimatedProps(
-  inputProps: {[key: string]: unknown},
+  inputProps: Readonly<{[key: string]: unknown}>,
   allowlist: ?AnimatedPropsAllowlist,
+  prevProps: ?Readonly<{[key: string]: unknown}>,
 ): [
   ReadonlyArray<string>,
   ReadonlyArray<AnimatedNode>,
@@ -69,7 +70,9 @@ function createAnimatedProps(
         }
       } else if (value instanceof AnimatedNode) {
         node = value;
-      } else {
+      } else if (prevProps == null || prevProps[key] !== value) {
+        // Otherwise, this value was already searched and has no `AnimatedNode`
+        // values. It can be very large, e.g. the `data` prop of a list.
         node = AnimatedObject.from(value);
       }
       if (node == null) {
@@ -108,14 +111,19 @@ export default class AnimatedProps extends AnimatedNode {
   _rootTag: ?RootTag = undefined;
 
   constructor(
-    inputProps: {[key: string]: unknown},
+    inputProps: Readonly<{[key: string]: unknown}>,
     callback: () => void,
     allowlist?: ?AnimatedPropsAllowlist,
     rootTag?: RootTag,
     config?: ?AnimatedNodeConfig,
+    prev?: ?AnimatedProps,
   ) {
     super(config);
-    const [nodeKeys, nodes, props] = createAnimatedProps(inputProps, allowlist);
+    const [nodeKeys, nodes, props] = createAnimatedProps(
+      inputProps,
+      allowlist,
+      prev?._props,
+    );
     this._nodeKeys = nodeKeys;
     this._nodes = nodes;
     this._props = props;
@@ -176,6 +184,8 @@ export default class AnimatedProps extends AnimatedNode {
         } else {
           props[key] = flatStaticStyle;
         }
+      } else if (typeof maybeNode !== 'object' || maybeNode === null) {
+        continue;
       } else if (maybeNode instanceof AnimatedNode) {
         props[key] = maybeNode.__getValue();
       } else if (maybeNode instanceof AnimatedEvent) {
@@ -186,6 +196,37 @@ export default class AnimatedProps extends AnimatedNode {
     return props;
   }
 
+  /**
+   * Whether the `ref` is a native view that is still mounted.
+   */
+  __isRefMountedNativeView(): boolean {
+    const instance = this._target?.instance;
+    return instance != null && getNodeFromPublicInstance(instance) != null;
+  }
+
+  /**
+   * Whether the prop is an array or object that contains no animated nodes.
+   */
+  __isStaticObject(key: string): boolean {
+    const value = this._props[key];
+    return Array.isArray(value) || isPlainObject(value);
+  }
+
+  /**
+   * Replaces the arrays and objects that contain no animated nodes with those in
+   * `props`, so that this instance does not keep the ones of an earlier render
+   * alive, and a later instance does not have to search the current ones again.
+   */
+  __updateStaticObjects(props: Readonly<{[key: string]: unknown}>): void {
+    const keys = Object.keys(props);
+    for (let ii = 0, length = keys.length; ii < length; ii++) {
+      const key = keys[ii];
+      if (this.__isStaticObject(key)) {
+        this._props[key] = props[key];
+      }
+    }
+  }
+
   __getNativeAnimatedEventTuples(): ReadonlyArray<[string, AnimatedEvent]> {
     const tuples: Array<[string, AnimatedEvent]> = [];
 
@@ -194,7 +235,11 @@ export default class AnimatedProps extends AnimatedNode {
       const key = keys[ii];
       const value = this._props[key];
 
-      if (value instanceof AnimatedEvent && value.__isNative) {
+      if (
+        typeof value === 'object' &&
+        value instanceof AnimatedEvent &&
+        value.__isNative
+      ) {
         tuples.push([key, value]);
       }
     }

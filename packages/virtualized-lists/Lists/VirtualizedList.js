@@ -27,7 +27,7 @@ import type {
 
 import clamp from '../Utilities/clamp';
 import infoLog from '../Utilities/infoLog';
-import {CellRenderMask} from './CellRenderMask';
+import {type CellRegion, CellRenderMask} from './CellRenderMask';
 import ChildListCollection from './ChildListCollection';
 import FillRateHelper from './FillRateHelper';
 import ListMetricsAggregator from './ListMetricsAggregator';
@@ -893,6 +893,7 @@ class VirtualizedList extends StateSafePureComponent<
     this._viewabilityTuples.forEach(tuple => {
       tuple.viewabilityHelper.dispose();
     });
+    this._lastViewabilityCheck = null;
     this._fillRateHelper.deactivateAndFlush();
   }
 
@@ -1442,6 +1443,7 @@ class VirtualizedList extends StateSafePureComponent<
       this._viewabilityTuples.forEach(tuple => {
         tuple.viewabilityHelper.resetViewableIndices();
       });
+      this._lastViewabilityCheck = null;
     }
     // The `this._hiPriInProgress` is guaranteeing a hiPri cell update will only happen
     // once per fiber update. The `_scheduleCellsToRenderUpdate` will set it to true
@@ -1483,6 +1485,17 @@ class VirtualizedList extends StateSafePureComponent<
   _indicesToKeys: Map<number, string> = new Map();
   _isAncestorSuppressed: boolean = false;
   _lastFocusedCellKey: ?string = null;
+  // What the last viewability check has read, apart from the metrics of cells.
+  // Null if the next cell layout needs a check in any case.
+  _lastViewabilityCheck: ?{
+    cellsAroundViewport: {first: number, last: number},
+    crossAxisLength: number,
+    itemCount: number,
+    offset: number,
+    props: CellMetricProps,
+    suppressViewableItems: boolean,
+    visibleLength: number,
+  } = null;
   _nestedChildLists: ChildListCollection<VirtualizedList> =
     new ChildListCollection();
   _crossOrientationChildLists: ?Map<
@@ -1575,6 +1588,13 @@ class VirtualizedList extends StateSafePureComponent<
     cellKey: string,
     cellIndex: number,
   ): void => {
+    const spacer = this._getSpacerAfter(cellIndex);
+    const prevEnd =
+      spacer && this._listMetrics.__getMeasuredCellEnd(cellKey, cellIndex);
+    const couldAffectViewability = this._canAffectViewability(
+      cellKey,
+      cellIndex,
+    );
     const layoutHasChanged = this._listMetrics.notifyCellLayout({
       cellIndex,
       cellKey,
@@ -1583,14 +1603,44 @@ class VirtualizedList extends StateSafePureComponent<
     });
 
     if (layoutHasChanged) {
+      if (spacer && prevEnd != null) {
+        const end = nullthrows(
+          this._listMetrics.__getMeasuredCellEnd(cellKey, cellIndex),
+        );
+        this._listMetrics.__shiftUnmountedCells(
+          spacer,
+          end - prevEnd,
+          this.props,
+        );
+      }
       this._scheduleCellsToRenderUpdate();
     }
 
     this._triggerRemeasureForChildListsInCell(cellKey);
     this._computeBlankness();
-    this._updateViewableItems(this.props, this.state.cellsAroundViewport);
+    // Skip cells that stay outside of the viewport. When content above changes
+    // its size, all cells move, and every check goes through all of them up to
+    // the end of the viewport.
+    if (
+      couldAffectViewability ||
+      this._canAffectViewability(cellKey, cellIndex)
+    ) {
+      this._updateViewableItems(this.props, this.state.cellsAroundViewport);
+    }
     this._notifyCrossOrientationChildren();
   };
+
+  /**
+   * Returns the spacer that follows the cell at `index`, or the header for -1
+   */
+  _getSpacerAfter(index: number): ?CellRegion {
+    for (const region of this.state.renderMask.enumerateRegions()) {
+      if (region.first > index) {
+        return region.isSpacer && region.first === index + 1 ? region : null;
+      }
+    }
+    return null;
+  }
 
   _onCellFocusCapture = (cellKey: string) => {
     this._lastFocusedCellKey = cellKey;
@@ -1707,7 +1757,18 @@ class VirtualizedList extends StateSafePureComponent<
   };
 
   _onLayoutHeader = (e: LayoutChangeEvent) => {
+    const prevLength = this._headerLength;
     this._headerLength = this._selectLength(e.nativeEvent.layout);
+
+    // Lists with `initialScrollIndex` can have a spacer right after the header
+    const spacer = this._getSpacerAfter(-1);
+    if (spacer) {
+      this._listMetrics.__shiftUnmountedCells(
+        spacer,
+        this._headerLength - prevLength,
+        this.props,
+      );
+    }
   };
 
   // $FlowFixMe[missing-local-annot]
@@ -2160,6 +2221,7 @@ class VirtualizedList extends StateSafePureComponent<
     this._viewabilityTuples.forEach(tuple => {
       tuple.viewabilityHelper.recordInteraction();
     });
+    this._lastViewabilityCheck = null;
     this._hasInteracted = true;
     this.props.onScrollBeginDrag && this.props.onScrollBeginDrag(e);
   };
@@ -2313,11 +2375,71 @@ class VirtualizedList extends StateSafePureComponent<
     return [{first, last}];
   };
 
+  /**
+   * Whether the layout of a cell can affect which items are viewable. It can't
+   * if the cell is outside of the viewport and everything else is as it was in
+   * the last check.
+   */
+  _canAffectViewability(cellKey: string, cellIndex: number): boolean {
+    const lastCheck = this._lastViewabilityCheck;
+    if (lastCheck == null) {
+      return true;
+    }
+    const {crossAxisLength, offset, visibleLength} = this._scrollMetrics;
+    const metrics = this._listMetrics.__getMeasuredCellMetrics(
+      cellKey,
+      this._orientation(),
+    );
+    return (
+      metrics == null ||
+      (metrics.index !== cellIndex &&
+        this._canMoveAffectViewability(cellKey, metrics.index, cellIndex)) ||
+      // One pixel more than the viewport, because the check rounds positions
+      (metrics.offset + metrics.length > offset &&
+        metrics.offset < offset + visibleLength + 1) ||
+      lastCheck.props !== this.props ||
+      // The data can change in place
+      lastCheck.itemCount !== this.props.getItemCount(this.props.data) ||
+      lastCheck.cellsAroundViewport !== this.state.cellsAroundViewport ||
+      lastCheck.crossAxisLength !== crossAxisLength ||
+      lastCheck.offset !== offset ||
+      lastCheck.visibleLength !== visibleLength ||
+      lastCheck.suppressViewableItems !== this._shouldSuppressViewableItems()
+    );
+  }
+
+  /**
+   * Whether the first layout of a cell at another index can affect which items
+   * are viewable. The check skips the cell until then, and can stop at it
+   * afterwards. Neither makes a difference after the last viewable item.
+   */
+  _canMoveAffectViewability(
+    cellKey: string,
+    prevCellIndex: number,
+    cellIndex: number,
+  ): boolean {
+    const {data, getItemCount, getItemLayout} = this.props;
+    return (
+      // It answers for cells without a layout
+      getItemLayout != null ||
+      this._viewabilityTuples.some(
+        tuple => cellIndex <= tuple.viewabilityHelper.__getLastViewableIndex(),
+      ) ||
+      // Cells with the same key share their metrics
+      (prevCellIndex < getItemCount(data) &&
+        VirtualizedList._getItemKey(this.props, prevCellIndex) === cellKey)
+    );
+  }
+
   _updateViewableItems(
     props: CellMetricProps,
     cellsAroundViewport: {first: number, last: number},
     suppressViewableItems?: boolean,
   ) {
+    if (this._viewabilityTuples.length === 0) {
+      return;
+    }
+    this._lastViewabilityCheck = null;
     // If we have any pending scroll updates it means that the scroll metrics
     // are out of date and we should not call any of the visibility callbacks.
     if (
@@ -2332,6 +2454,15 @@ class VirtualizedList extends StateSafePureComponent<
         : 0;
     const shouldSuppressViewableItems =
       suppressViewableItems ?? this._shouldSuppressViewableItems();
+    const check = {
+      cellsAroundViewport,
+      crossAxisLength: this._scrollMetrics.crossAxisLength,
+      itemCount: props.getItemCount(props.data),
+      offset: this._scrollMetrics.offset,
+      props,
+      suppressViewableItems: shouldSuppressViewableItems,
+      visibleLength: this._scrollMetrics.visibleLength,
+    };
     this._viewabilityTuples.forEach(tuple => {
       tuple.viewabilityHelper.onUpdate(
         props,
@@ -2344,6 +2475,8 @@ class VirtualizedList extends StateSafePureComponent<
         shouldSuppressViewableItems,
       );
     });
+    // Not earlier, because a callback that throws leaves the rest unchecked
+    this._lastViewabilityCheck = check;
   }
 }
 

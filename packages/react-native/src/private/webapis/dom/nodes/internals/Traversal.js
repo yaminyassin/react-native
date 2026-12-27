@@ -11,7 +11,7 @@
 import type ReadOnlyElement from '../ReadOnlyElement';
 import type ReadOnlyNode from '../ReadOnlyNode';
 
-import {getChildNodes} from '../ReadOnlyNode';
+import {getChildNodes, getRelatedNode} from '../ReadOnlyNode';
 
 // We initialize this lazily to avoid a require cycle
 // (`ReadOnlyElement` also depends on `Traversal`).
@@ -21,6 +21,19 @@ export function getElementSibling(
   node: ReadOnlyNode,
   direction: 'next' | 'previous',
 ): ReadOnlyElement | null {
+  if (ReadOnlyElementClass == null) {
+    // We initialize this lazily to avoid a require cycle.
+    ReadOnlyElementClass = require('../ReadOnlyElement').default;
+  }
+
+  const sibling = getRelatedNode(
+    node,
+    direction === 'next' ? 'nextSibling' : 'previousSibling',
+  );
+  if (sibling === null || sibling instanceof ReadOnlyElementClass) {
+    return sibling;
+  }
+
   const parent = node.parentNode;
   if (parent == null) {
     // This node is the root or it's disconnected.
@@ -37,11 +50,6 @@ export function getElementSibling(
   const increment = direction === 'next' ? 1 : -1;
 
   let position = startPosition + increment;
-
-  if (ReadOnlyElementClass == null) {
-    // We initialize this lazily to avoid a require cycle.
-    ReadOnlyElementClass = require('../ReadOnlyElement').default;
-  }
 
   while (
     childNodes[position] != null &&

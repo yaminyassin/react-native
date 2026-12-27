@@ -319,6 +319,11 @@ internal class MountingManager(
   fun getEventEmitter(surfaceId: Int, reactTag: Int): EventEmitterWrapper? =
       getSurfaceMountingManager(surfaceId, reactTag)?.getEventEmitter(reactTag)
 
+  /** See [SurfaceMountingManager.getEventEmitter]. */
+  @UiThread
+  fun getEventEmitter(surfaceId: Int, view: View, reactTag: Int): EventEmitterWrapper? =
+      getSurfaceManager(surfaceId)?.getEventEmitter(view, reactTag)
+
   /**
    * Measure a component, given localData, props, state, and measurement information. This needs to
    * remain here for now - and not in SurfaceMountingManager - because sometimes measures are made

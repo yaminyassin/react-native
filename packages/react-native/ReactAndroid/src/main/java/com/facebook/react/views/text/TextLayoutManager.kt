@@ -588,7 +588,9 @@ internal object TextLayoutManager {
       )
     }
 
-    val spannable = SpannableString(text)
+    val spannable =
+        if (fragments.count < IndexedSpannableString.MIN_FRAGMENTS) SpannableString(text)
+        else IndexedSpannableString(text.toString(), fragments.count)
     val inlineViews =
         if (
             ReactNativeFeatureFlags.fixTextInlineViewLineHeight() &&

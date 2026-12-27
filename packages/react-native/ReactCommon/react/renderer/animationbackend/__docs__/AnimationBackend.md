@@ -83,7 +83,10 @@ state for a split second. To fix this, we also write animation updates to
 value from the registry. Since the commit hook runs on React commits, it is safe
 for it to use RSNRU to propagate these updates to React. After the commit hook
 runs, we clear the registry. If the prop is not explicitly changed by the user
-in a render, it will remain unchanged by React on subsequent rerenders.
+in a render, it will remain unchanged by React on subsequent rerenders. If it is
+changed, the value of the render stays until the prop is updated again. So a
+frontend that skips updates without a new value should send them once more when
+`getRegistryClearCount` has changed.
 
 Additionally, in the callback registered in `start`, one can return a list of
 surfaces that should perform a commit on the JS thread, to have the RSNRU

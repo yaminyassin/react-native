@@ -12,6 +12,7 @@ import type NodeList from '../oldstylecollections/NodeList';
 import type {InstanceHandle} from './internals/NodeInternals';
 import type ReactNativeDocument from './ReactNativeDocument';
 import type ReadOnlyElement from './ReadOnlyElement';
+import type {NodeRelation} from './specs/NativeDOM';
 
 import {setPlatformObject} from '../../webidl/PlatformObjects';
 import setWebInterfaceToStringTag from '../../webidl/setWebInterfaceToStringTag';
@@ -22,6 +23,7 @@ import {createNodeList} from '../oldstylecollections/NodeList';
 import {
   INSTANCE_HANDLE_KEY,
   OWNER_DOCUMENT_KEY,
+  getInstanceHandle,
   getNativeNodeReference,
   getOwnerDocument,
   getPublicInstanceFromInstanceHandle,
@@ -68,6 +70,11 @@ class ReadOnlyNode extends EventTarget {
 
   // $FlowFixMe[unsafe-getters-setters]
   get firstChild(): ReadOnlyNode | null {
+    const firstChild = getRelatedNode(this, 'firstChild');
+    if (firstChild !== undefined) {
+      return firstChild;
+    }
+
     const childNodes = getChildNodes(this);
 
     if (childNodes.length === 0) {
@@ -90,6 +97,11 @@ class ReadOnlyNode extends EventTarget {
 
   // $FlowFixMe[unsafe-getters-setters]
   get lastChild(): ReadOnlyNode | null {
+    const lastChild = getRelatedNode(this, 'lastChild');
+    if (lastChild !== undefined) {
+      return lastChild;
+    }
+
     const childNodes = getChildNodes(this);
 
     if (childNodes.length === 0) {
@@ -101,6 +113,11 @@ class ReadOnlyNode extends EventTarget {
 
   // $FlowFixMe[unsafe-getters-setters]
   get nextSibling(): ReadOnlyNode | null {
+    const nextSibling = getRelatedNode(this, 'nextSibling');
+    if (nextSibling !== undefined) {
+      return nextSibling;
+    }
+
     const [siblings, position] = getNodeSiblingsAndPosition(this);
 
     if (position === siblings.length - 1) {
@@ -180,6 +197,11 @@ class ReadOnlyNode extends EventTarget {
 
   // $FlowFixMe[unsafe-getters-setters]
   get previousSibling(): ReadOnlyNode | null {
+    const previousSibling = getRelatedNode(this, 'previousSibling');
+    if (previousSibling !== undefined) {
+      return previousSibling;
+    }
+
     const [siblings, position] = getNodeSiblingsAndPosition(this);
 
     if (position === 0) {
@@ -216,7 +238,10 @@ class ReadOnlyNode extends EventTarget {
     return NativeDOM.compareDocumentPosition(shadowNode, otherShadowNode);
   }
 
-  contains(otherNode: ReadOnlyNode): boolean {
+  contains(otherNode: ReadOnlyNode | null): boolean {
+    if (otherNode == null) {
+      return false;
+    }
     if (otherNode === this) {
       return true;
     }
@@ -236,7 +261,7 @@ class ReadOnlyNode extends EventTarget {
   }
 
   hasChildNodes(): boolean {
-    return getChildNodes(this).length > 0;
+    return this.firstChild != null;
   }
 
   /*
@@ -424,6 +449,37 @@ export function getChildNodes(
     }
   }
   return childNodes;
+}
+
+/**
+ * Finds a single child or sibling of a node without creating the list of all of
+ * them. Returns `undefined` if the caller has to use that list instead.
+ */
+export function getRelatedNode(
+  node: ReadOnlyNode,
+  relation: NodeRelation,
+): ReadOnlyNode | null | void {
+  const shadowNode = getNativeNodeReference(node);
+  if (shadowNode == null) {
+    return null;
+  }
+
+  // The instance handle of a text node that was replaced can refer to the node
+  // that is mounted now, so the given node is not in the tree.
+  if (
+    (relation === 'nextSibling' || relation === 'previousSibling') &&
+    getPublicInstanceFromInstanceHandle(getInstanceHandle(node)) !== node
+  ) {
+    return undefined;
+  }
+
+  // Older versions of the native module don't have this method.
+  const instanceHandle = NativeDOM.getRelatedNode?.(shadowNode, relation);
+  if (instanceHandle == null) {
+    return instanceHandle === null ? null : undefined;
+  }
+
+  return getPublicInstanceFromInstanceHandle(instanceHandle) ?? undefined;
 }
 
 function getNodeSiblingsAndPosition(

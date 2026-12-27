@@ -21,6 +21,7 @@
 
 #include <fbjni/fbjni.h>
 #include <atomic>
+#include <iterator>
 #include <list>
 #include <memory>
 #include <mutex>
@@ -298,7 +299,7 @@ class TextLayoutManager {
       std::unique_lock<std::mutex> lock(mutex_);
       if (auto it = map_.find(probe); it != map_.end()) {
         list_.splice(list_.begin(), list_, it->second);
-        return {it->first, it->second->second};
+        return {it->first, it->second->layout};
       }
       lock.unlock();
 
@@ -313,25 +314,44 @@ class TextLayoutManager {
         lock.lock();
         if (auto it = map_.find(probe); it != map_.end()) {
           list_.splice(list_.begin(), list_, it->second);
-          return {it->first, it->second->second};
+          return {it->first, it->second->layout};
         }
-        list_.emplace_front(cacheKey, value);
+        list_.push_front({.key = cacheKey, .layout = value, .weight = TextCacheWeight{}(*cacheKey)});
         map_.insert_or_assign(cacheKey, list_.begin());
+        weight_ += list_.front().weight;
         if (list_.size() > maxSize_) {
-          map_.erase(list_.back().first);
-          list_.pop_back();
+          evict(std::prev(list_.end()));
+        }
+        // Evict least recently used long texts, but not the new entry
+        for (auto it = list_.end(); weight_ > TextCacheWeight::maxWeight && it != std::next(list_.begin());) {
+          if ((--it)->weight > 0) {
+            it = evict(it);
+          }
         }
       }
       return {std::move(cacheKey), std::move(value)};
     }
 
    private:
-    using EntryT = std::pair<std::shared_ptr<const PreparedTextCacheKey>, PreparedTextLayout>;
-    using ListIterator = std::list<EntryT>::iterator;
+    struct Entry {
+      std::shared_ptr<const PreparedTextCacheKey> key;
+      PreparedTextLayout layout;
+      size_t weight;
+    };
+
+    using ListIterator = std::list<Entry>::iterator;
+
+    ListIterator evict(ListIterator it) const
+    {
+      weight_ -= it->weight;
+      map_.erase(it->key);
+      return list_.erase(it);
+    }
 
     size_t maxSize_;
+    mutable size_t weight_{0};
     mutable std::mutex mutex_;
-    mutable std::list<EntryT> list_;
+    mutable std::list<Entry> list_;
     mutable std::unordered_map<
         std::shared_ptr<const PreparedTextCacheKey>,
         ListIterator,
@@ -341,7 +361,7 @@ class TextLayoutManager {
   };
 
   using PreparedTextCacheVariant = std::variant<
-      SimpleThreadSafeCache<PreparedTextCacheKey, PreparedTextLayout, -1 /* Set dynamically*/>,
+      SimpleThreadSafeCache<PreparedTextCacheKey, PreparedTextLayout, -1 /* Set dynamically*/, TextCacheWeight>,
       JavaPreparedTextCache>;
 
   static PreparedTextCacheVariant makePreparedTextCache();

@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include "FantomPointerInput.h"
 #include "TesterAnimationChoreographer.h"
 #include "TesterMountingManager.h"
 
@@ -103,6 +104,8 @@ class TesterAppDelegate {
   std::shared_ptr<TesterMountingManager> mountingManager_;
 
   std::shared_ptr<TesterAnimationChoreographer> animationChoreographer_;
+
+  FantomPointerInput pointerInput_;
 
  private:
   void runUITick();

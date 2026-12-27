@@ -168,6 +168,39 @@ describe('Text', () => {
           expect(modified).not.toBe(original);
           expect(original.isConnected).toBe(false);
         });
+
+        it('does not find siblings of a node that was replaced twice', () => {
+          const parentRef = createRef<HostInstance>();
+          const render = (text: string) => {
+            Fantom.runTask(() => {
+              nullthrows(testRoot).render(
+                <NativeText ref={parentRef}>
+                  {'Text A'}
+                  {text}
+                  <NativeText />
+                </NativeText>,
+              );
+            });
+          };
+
+          render('Text B');
+          const parent = nullthrows(parentRef.current);
+          const original = ensureReadOnlyText(parent.childNodes[1]);
+          render('Text B modified');
+          render('Text B modified again');
+
+          // Its instance handle is shared with the node that is mounted now.
+          expect(original.parentNode).toBe(parent);
+          expect(parent.childNodes[1]).not.toBe(original);
+          expect(() => original.nextSibling).toThrow(
+            "Missing node in parent's child node list",
+          );
+          expect(() => original.previousSibling).toThrow(
+            "Missing node in parent's child node list",
+          );
+          expect(original.nextElementSibling).toBe(null);
+          expect(original.previousElementSibling).toBe(null);
+        });
       }
     });
   });

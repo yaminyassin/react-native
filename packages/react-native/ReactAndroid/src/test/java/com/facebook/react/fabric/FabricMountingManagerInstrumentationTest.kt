@@ -530,6 +530,38 @@ class FabricMountingManagerInstrumentationTest {
     assertThat(helper.isTagAllocated(surfaceId, 42)).isFalse()
   }
 
+  /** The family of such a view can be destroyed before the queue drains. */
+  @Test
+  fun native_drainPreallocationQueue_skipsDeletedViewWhoseFamilyWasDestroyed() {
+    val helper = createTestHelper()
+    helper.startSurface(surfaceId)
+    helper.queuePreallocation(surfaceId, 42)
+    helper.commitQueuedView(42)
+    helper.executeCreateMutation(surfaceId, 42)
+    helper.executeDeleteMutation(surfaceId, 42)
+    helper.dropFamily(42)
+
+    helper.drainPreallocationQueue()
+
+    assertThat(helper.isTagAllocated(surfaceId, 42)).isFalse()
+  }
+
+  /**
+   * React can drop a render before the queue drains. No commit takes its views, and no family
+   * callback is left to destroy them.
+   */
+  @Test
+  fun native_drainPreallocationQueue_skipsViewOfADroppedRender() {
+    val helper = createTestHelper()
+    helper.startSurface(surfaceId)
+    helper.queuePreallocation(surfaceId, 42)
+    helper.dropFamily(42)
+
+    helper.drainPreallocationQueue()
+
+    assertThat(helper.isTagAllocated(surfaceId, 42)).isFalse()
+  }
+
   /** A view that no commit has taken yet is still preallocated. */
   @Test
   fun native_drainPreallocationQueue_preallocatesViewNotYetCommitted() {
@@ -540,6 +572,21 @@ class FabricMountingManagerInstrumentationTest {
     helper.drainPreallocationQueue()
 
     assertThat(helper.isTagAllocated(surfaceId, 42)).isTrue()
+  }
+
+  /**
+   * A view with `display: contents` is always flattened, so no mount takes a preallocated one, and
+   * without the pull model nothing would delete it.
+   */
+  @Test
+  fun native_drainPreallocationQueue_skipsViewWithDisplayContents() {
+    val helper = createTestHelper()
+    helper.startSurface(surfaceId)
+    helper.queuePreallocation(surfaceId, 42, displayContents = true)
+
+    helper.drainPreallocationQueue()
+
+    assertThat(helper.isTagAllocated(surfaceId, 42)).isFalse()
   }
 
   /** Without the pull model, a committed family does not destroy its view. */

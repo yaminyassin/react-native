@@ -4,7 +4,7 @@
  * This source code is licensed under the MIT license found in the
  * LICENSE file in the root directory of this source tree.
  *
- * @generated SignedSource<<4f9e9a1840e2fc18abe8f6f119bbe5d6>>
+ * @generated SignedSource<<481ba9e4b768ba08c34e0d6997b78f0d>>
  */
 
 /**
@@ -71,6 +71,7 @@ class ReactNativeFeatureFlagsAccessor {
   bool enableImagePrefetchingAndroid();
   bool enableImagePrepareForDisplayIOS();
   bool enableImageTransparentTintColor();
+  bool enableImmediateLayoutEventBeatAndroid();
   bool enableImmediateUpdateModeForContentOffsetChanges();
   bool enableImmediateUpdateModeForScrollContentView();
   bool enableImperativeEvents();
@@ -92,6 +93,7 @@ class ReactNativeFeatureFlagsAccessor {
   bool enablePreparedTextLayout();
   bool enablePropsUpdateReconciliationAndroid();
   bool enableResizeObserverByDefault();
+  bool enableSharedPointerEventsBackend();
   bool enableSwiftUIBasedFilters();
   bool enableTimerSleepAndroid();
   bool enableViewCulling();
@@ -156,7 +158,7 @@ class ReactNativeFeatureFlagsAccessor {
   std::unique_ptr<ReactNativeFeatureFlagsProvider> currentProvider_;
   bool wasOverridden_;
 
-  std::array<std::atomic<const char*>, 111> accessedFeatureFlags_;
+  std::array<std::atomic<const char*>, 113> accessedFeatureFlags_;
 
   std::atomic<std::optional<bool>> commonTestFlag_;
   std::atomic<std::optional<bool>> cdpInteractionMetricsEnabled_;
@@ -195,6 +197,7 @@ class ReactNativeFeatureFlagsAccessor {
   std::atomic<std::optional<bool>> enableImagePrefetchingAndroid_;
   std::atomic<std::optional<bool>> enableImagePrepareForDisplayIOS_;
   std::atomic<std::optional<bool>> enableImageTransparentTintColor_;
+  std::atomic<std::optional<bool>> enableImmediateLayoutEventBeatAndroid_;
   std::atomic<std::optional<bool>> enableImmediateUpdateModeForContentOffsetChanges_;
   std::atomic<std::optional<bool>> enableImmediateUpdateModeForScrollContentView_;
   std::atomic<std::optional<bool>> enableImperativeEvents_;
@@ -216,6 +219,7 @@ class ReactNativeFeatureFlagsAccessor {
   std::atomic<std::optional<bool>> enablePreparedTextLayout_;
   std::atomic<std::optional<bool>> enablePropsUpdateReconciliationAndroid_;
   std::atomic<std::optional<bool>> enableResizeObserverByDefault_;
+  std::atomic<std::optional<bool>> enableSharedPointerEventsBackend_;
   std::atomic<std::optional<bool>> enableSwiftUIBasedFilters_;
   std::atomic<std::optional<bool>> enableTimerSleepAndroid_;
   std::atomic<std::optional<bool>> enableViewCulling_;

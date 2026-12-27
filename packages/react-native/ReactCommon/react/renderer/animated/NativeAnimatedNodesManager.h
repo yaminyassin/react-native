@@ -27,6 +27,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -153,6 +154,13 @@ class NativeAnimatedNodesManager : public std::enable_shared_from_this<NativeAni
 
   void removeAnimatedEventFromView(Tag viewTag, const std::string &eventName, Tag animatedValueTag) noexcept;
 
+  /*
+   * Whether an event of some view drives an animation, or has to wait until the
+   * values that other events changed are committed. Always false on a thread
+   * whose events are ignored.
+   */
+  bool hasEventDrivers(const std::string &eventName) const noexcept;
+
   std::shared_ptr<EventEmitterListener> getEventEmitterListener() noexcept
   {
     return ensureEventEmitterListener();
@@ -223,7 +231,16 @@ class NativeAnimatedNodesManager : public std::enable_shared_from_this<NativeAni
 
   bool isAnimationUpdateNeeded() const noexcept;
 
+  // Called at the end of each update. Returns whether to commit the values that
+  // events changed to the shadow tree now. While events keep coming, it does so
+  // only from time to time.
+  bool shouldCommitEventValues(double timestampMs, bool containsChange) noexcept;
+
   void stopAnimationsForNode(Tag nodeTag);
+
+  // Updates a node unless the result would be the same as last time. Returns
+  // whether its children have to be updated.
+  bool updateNodeIfNeeded(AnimatedNode &node, bool connectedToFinishedAnimation) noexcept;
 
   std::shared_ptr<EventEmitterListener> ensureEventEmitterListener() noexcept;
 
@@ -262,9 +279,35 @@ class NativeAnimatedNodesManager : public std::enable_shared_from_this<NativeAni
    * Tracks whether a event-driven animation is currently in progress.
    * This is set to true when an event handler triggers an animation,
    * and reset to false when UI tick results in no changes to UI from
-   * animations.
+   * animations and `shouldCommitEventValues` lets it commit the values.
    */
   bool isEventAnimationInProgress_{false};
+
+  // The values that events changed since they were last committed.
+  std::set<int> uncommittedEventValueTags_{};
+
+  // The time of the first frame without a change after the last event.
+  std::optional<double> eventPauseStartTimeMs_{};
+
+  std::optional<double> lastEventCommitTimeMs_{};
+
+  /*
+   * Whether the last call of `updateNodes` reached a view that did not change.
+   * The animation that reached it is still in progress.
+   */
+  bool hasSkippedView_{false};
+
+  /*
+   * Whether the last call of `updateNodes` reached a view whose animation has
+   * finished.
+   */
+  bool hasFinishedView_{false};
+
+  /*
+   * `UIManagerAnimationBackend::getRegistryClearCount` at the last call of
+   * `updateNodes`.
+   */
+  uint32_t registryClearCount_{0};
 
   // React context required to commit props onto Component View
   const DirectManipulationCallback directManipulationCallback_;
@@ -286,7 +329,9 @@ class NativeAnimatedNodesManager : public std::enable_shared_from_this<NativeAni
   std::unordered_map<Tag, folly::dynamic> updateViewPropsDirect_{};
   std::unordered_map<Tag, std::pair<ShadowNodeFamily::Weak, folly::dynamic>> updateViewPropsForBackend_{};
   std::unordered_map<Tag, std::pair<ShadowNodeFamily::Weak, folly::dynamic>> updateViewPropsDirectForBackend_{};
-  std::unordered_set<Tag> shouldRequestAsyncFlush_{};
+  // Surfaces with updates that are not committed to the shadow tree yet. The
+  // shared backend commits all of them when an animation of a view finishes.
+  std::set<SurfaceId> uncommittedSurfaces_{};
   /*
    * Sometimes a view is not longer connected to a PropsAnimatedNode, but
    * NativeAnimated has previously changed the view's props via direct

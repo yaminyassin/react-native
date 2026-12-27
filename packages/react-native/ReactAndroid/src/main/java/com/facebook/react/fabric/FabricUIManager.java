@@ -20,8 +20,11 @@ import static com.facebook.react.uimanager.UIManagerHelper.PADDING_TOP_INDEX;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
+import android.content.pm.PackageManager;
 import android.content.res.AssetManager;
 import android.graphics.Point;
+import android.os.Handler;
+import android.os.Message;
 import android.os.SystemClock;
 import android.view.View;
 import android.view.accessibility.AccessibilityEvent;
@@ -206,6 +209,10 @@ public class FabricUIManager
   private boolean mMountNotificationScheduled = false;
   private List<Integer> mSurfaceIdsWithPendingMountNotification = new ArrayList<>();
 
+  /** Whether the mount that is running did not wait for the frame that will show it. */
+  @ThreadConfined(UI)
+  private boolean mIsMountingBeforeFrame = false;
+
   @ThreadConfined(UI)
   private final DispatchUIFrameCallback mDispatchUIFrameCallback;
 
@@ -219,6 +226,9 @@ public class FabricUIManager
    */
   private final ConcurrentLinkedQueue<Integer> mPendingReactRevisionMerges =
       new ConcurrentLinkedQueue<>();
+
+  /** Whether the UI thread is already asked to mount before the next frame. */
+  private final AtomicBoolean mIsEarlyMountPending = new AtomicBoolean(false);
 
   /**
    * This is used to keep track of whether or not the FabricUIManager has been destroyed. Once the
@@ -251,9 +261,10 @@ public class FabricUIManager
           // but if that happens, something is terribly wrong
           mMountItemDispatcher.dispatchMountItems(items);
           // Only called when a surface's root view attaches, before the surface counts as attached,
-          // so the dispatch above skips its pull. Pull model: the next frame pulls it.
+          // so the dispatch above skips its pull. Pull model: the next frame pulls it, or a task
+          // while the host is paused.
           if (mMountItemDispatcher.hasSurfaceIdsToPull()) {
-            mDispatchUIFrameCallback.schedule();
+            mDispatchUIFrameCallback.onItemsQueued();
           }
         }
       };
@@ -273,7 +284,13 @@ public class FabricUIManager
     mMountItemDispatcher =
         new MountItemDispatcher(mMountingManager, new MountItemDispatchListener());
     mPendingSynchronousProps = new PendingSynchronousProps(mMountItemDispatcher);
-    mEventDispatcher = new FabricEventDispatcher(reactContext, new FabricEventEmitter(this));
+    mEventDispatcher =
+        new FabricEventDispatcher(
+            reactContext,
+            new FabricEventEmitter(this),
+            ReactNativeFeatureFlags.enableSharedPointerEventsBackend()
+                ? new PointerSampler(() -> mBinding, mMountingManager::getEventEmitter)
+                : null);
     mBatchEventDispatchedListener = batchEventDispatchedListener;
     mReactApplicationContext.addLifecycleEventListener(this);
 
@@ -455,6 +472,51 @@ public class FabricUIManager
   @SuppressWarnings("unused")
   public void onRequestEventBeat() {
     mEventDispatcher.dispatchAllEvents();
+  }
+
+  /**
+   * Called on the JavaScript thread before events of a commit, such as {@code onLayout}, are sent.
+   * Everything that was committed has to be mounted first. If it is not, this asks the UI thread to
+   * mount it now, instead of with the next frame.
+   *
+   * @param isFrame whether the events are sent for a frame. If not, they can wait for the next one.
+   * @param onMounted runs on the UI thread after the mount this asked for
+   * @return whether the events can be sent now
+   */
+  @SuppressLint("NotInvokedPrivateMethod") // Called from C++ via JNI
+  @SuppressWarnings("unused")
+  private boolean mountBeforeEvents(boolean isFrame, Runnable onMounted) {
+    if (!mDispatchUIFrameCallback.canMount() || !mPendingReactRevisionMerges.isEmpty()) {
+      return isFrame;
+    }
+
+    if (!mMountItemDispatcher.hasUnmountedItems()) {
+      return true;
+    }
+
+    if (mIsEarlyMountPending.compareAndSet(false, true)) {
+      Message message =
+          Message.obtain(
+              UiThreadUtil.getUiThreadHandler(),
+              new GuardedRunnable(mReactApplicationContext) {
+                @Override
+                public void runGuarded() {
+                  mIsEarlyMountPending.set(false);
+                  // View commands wait for the frame, and so does everything that is mounted with
+                  // them. If an animated `scrollTo` started between two frames, for example, its
+                  // scroll events would come one frame later.
+                  if (mDispatchUIFrameCallback.canMount()
+                      && !mMountItemDispatcher.hasViewCommands()) {
+                    mDispatchUIFrameCallback.mountBeforeFrame();
+                    onMounted.run();
+                  }
+                }
+              });
+      // Like a frame, it does not wait for a layout pass that is already scheduled.
+      message.setAsynchronous(true);
+      message.sendToTarget();
+    }
+    return false;
   }
 
   /**
@@ -1083,6 +1145,22 @@ public class FabricUIManager
     return UiThreadUtil.isOnUiThread();
   }
 
+  @SuppressLint("NotInvokedPrivateMethod") // Called from C++ via JNI
+  @SuppressWarnings("unused")
+  @AnyThread
+  @ThreadConfined(ANY)
+  private boolean isOnJSThread() {
+    return mReactApplicationContext.isOnJSQueueThread();
+  }
+
+  @SuppressLint("NotInvokedPrivateMethod") // Called from C++ via JNI
+  @SuppressWarnings("unused")
+  @AnyThread
+  @ThreadConfined(ANY)
+  private boolean isMountingBeforeFrame() {
+    return UiThreadUtil.isOnUiThread() && mIsMountingBeforeFrame;
+  }
+
   @SuppressWarnings("unused")
   @AnyThread
   @ThreadConfined(ANY)
@@ -1227,6 +1305,7 @@ public class FabricUIManager
       }
     } else {
       mPendingReactRevisionMerges.add(surfaceId);
+      mDispatchUIFrameCallback.onItemsQueued();
     }
   }
 
@@ -1243,6 +1322,24 @@ public class FabricUIManager
 
   void setBinding(FabricUIManagerBinding binding) {
     mBinding = binding;
+  }
+
+  /**
+   * The value of {@code navigator.maxTouchPoints}. Android only guarantees a minimum for each class
+   * of touch screens. Called by {@code FabricUIManagerBinding.cpp}.
+   */
+  @SuppressWarnings("unused")
+  @AnyThread
+  @ThreadConfined(ANY)
+  private int getMaxTouchPoints() {
+    PackageManager packageManager = mReactApplicationContext.getPackageManager();
+    if (packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH_JAZZHAND)) {
+      return 5;
+    }
+    if (packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH)) {
+      return 2;
+    }
+    return packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN) ? 1 : 0;
   }
 
   /**
@@ -1461,7 +1558,9 @@ public class FabricUIManager
   }
 
   @Override
-  public void onHostDestroy() {}
+  public void onHostDestroy() {
+    mDispatchUIFrameCallback.onActivityDestroyed();
+  }
 
   @Override
   @Deprecated
@@ -1691,25 +1790,30 @@ public class FabricUIManager
 
         // Notify mount when the effects are visible and prevent mount hooks to
         // delay paint.
-        UiThreadUtil.getUiThreadHandler()
-            .postAtFrontOfQueue(
-                () -> {
-                  mMountNotificationScheduled = false;
+        Runnable reportMount =
+            () -> {
+              mMountNotificationScheduled = false;
 
-                  // Create a copy in case mount hooks trigger more mutations
-                  final List<Integer> surfaceIdsToReportMount =
-                      mSurfaceIdsWithPendingMountNotification;
-                  mSurfaceIdsWithPendingMountNotification = new ArrayList<>();
+              // Create a copy in case mount hooks trigger more mutations
+              final List<Integer> surfaceIdsToReportMount = mSurfaceIdsWithPendingMountNotification;
+              mSurfaceIdsWithPendingMountNotification = new ArrayList<>();
 
-                  final @Nullable FabricUIManagerBinding binding = mBinding;
-                  if (binding == null || mDestroyed) {
-                    return;
-                  }
+              final @Nullable FabricUIManagerBinding binding = mBinding;
+              if (binding == null || mDestroyed) {
+                return;
+              }
 
-                  for (int surfaceId : surfaceIdsToReportMount) {
-                    binding.reportMount(surfaceId);
-                  }
-                });
+              for (int surfaceId : surfaceIdsToReportMount) {
+                binding.reportMount(surfaceId);
+              }
+            };
+        Handler handler = UiThreadUtil.getUiThreadHandler();
+        if (mIsMountingBeforeFrame) {
+          // A normal message waits for the layout pass that makes the effects visible.
+          handler.post(reportMount);
+        } else {
+          handler.postAtFrontOfQueue(reportMount);
+        }
       }
     }
 
@@ -1736,8 +1840,7 @@ public class FabricUIManager
 
     @Override
     public void onItemsQueued() {
-      // Items may be queued from any thread while the DISPATCH_UI frame callback is idle.
-      mDispatchUIFrameCallback.schedule();
+      mDispatchUIFrameCallback.onItemsQueued();
     }
   }
 
@@ -1766,6 +1869,11 @@ public class FabricUIManager
     private volatile boolean mIsMountingEnabled = true;
 
     private volatile boolean mShouldSchedule = false;
+
+    // True while the host has an activity that is paused. Without an activity, items wait for the
+    // next resume: a Modal that mounts without one would never open.
+    private volatile boolean mIsPaused = false;
+    private final AtomicBoolean mPausedTaskPending = new AtomicBoolean(false);
 
     private final AtomicBoolean mScheduleTaskPending = new AtomicBoolean(false);
     private volatile boolean mIsScheduled = false;
@@ -1799,9 +1907,52 @@ public class FabricUIManager
           .postFrameCallback(ReactChoreographer.CallbackType.DISPATCH_UI, this);
     }
 
+    /** Items may be queued from any thread while the DISPATCH_UI frame callback is not armed. */
+    @AnyThread
+    void onItemsQueued() {
+      if (mIsPaused) {
+        scheduleWhilePaused();
+      } else if (ReactNativeFeatureFlags.disableIdleMountItemFrameCallbackRearmAndroid()) {
+        schedule();
+      }
+    }
+
+    /**
+     * JavaScript may keep committing while the host is paused, but no frame runs that would empty
+     * the queues. A single task on the UI thread mounts everything that is queued when it runs.
+     */
+    @AnyThread
+    private void scheduleWhilePaused() {
+      if (mDestroyed || !mIsMountingEnabled || !mPausedTaskPending.compareAndSet(false, true)) {
+        return;
+      }
+      UiThreadUtil.runOnUiThread(
+          new GuardedRunnable(mReactApplicationContext) {
+            @Override
+            public void runGuarded() {
+              try {
+                if (mIsPaused) {
+                  mountQueuedItems(System.nanoTime(), false);
+                }
+              } finally {
+                mPausedTaskPending.set(false);
+              }
+              // Items queued while the task ran did not schedule another one.
+              if (mIsPaused && hasQueuedItems()) {
+                scheduleWhilePaused();
+              }
+            }
+          });
+    }
+
+    private boolean hasQueuedItems() {
+      return mMountItemDispatcher.hasPendingItems() || !mPendingReactRevisionMerges.isEmpty();
+    }
+
     @UiThread
     @ThreadConfined(UI)
     void resume() {
+      mIsPaused = false;
       mShouldSchedule = true;
       schedule();
     }
@@ -1813,6 +1964,17 @@ public class FabricUIManager
           .removeFrameCallback(ReactChoreographer.CallbackType.DISPATCH_UI, this);
       mShouldSchedule = false;
       mIsScheduled = false;
+      mIsPaused = mReactApplicationContext.hasCurrentActivity();
+      // Checked after mIsPaused is set, so that an item queued in between is not missed.
+      if (mIsPaused && hasQueuedItems()) {
+        scheduleWhilePaused();
+      }
+    }
+
+    @UiThread
+    @ThreadConfined(UI)
+    void onActivityDestroyed() {
+      mIsPaused = false;
     }
 
     @Override
@@ -1820,7 +1982,13 @@ public class FabricUIManager
     @ThreadConfined(UI)
     public void doFrameGuarded(long frameTimeNanos) {
       mIsScheduled = false;
+      mountQueuedItems(frameTimeNanos, true);
+    }
 
+    /** Animations advance only in frames, so they stand still while the host is paused. */
+    @UiThread
+    @ThreadConfined(UI)
+    private void mountQueuedItems(long frameTimeNanos, boolean isFrame) {
       if (!mIsMountingEnabled) {
         FLog.w(TAG, "Not flushing pending UI operations: exception was previously thrown");
         return;
@@ -1846,8 +2014,10 @@ public class FabricUIManager
       // Read mBinding once: invalidate() can null it from the ReactHost thread mid-frame.
       FabricUIManagerBinding binding = mBinding;
       if (binding != null) {
-        // Drive any animations from C++.
-        binding.driveCxxAnimations();
+        if (isFrame) {
+          // Drive any animations from C++.
+          binding.driveCxxAnimations();
+        }
         binding.drainPreallocateViewsQueue();
       }
 
@@ -1869,11 +2039,38 @@ public class FabricUIManager
         schedule();
       }
 
-      if (ReactNativeFeatureFlags.useSharedAnimatedBackend() && mBinding != null) {
+      if (isFrame && ReactNativeFeatureFlags.useSharedAnimatedBackend() && mBinding != null) {
         mBinding.driveAnimationBackend(frameTimeNanos);
       }
 
       mSynchronousEvents.clear();
+    }
+
+    /** Whether frames mount: not while paused, after an exception or when destroyed. */
+    @AnyThread
+    boolean canMount() {
+      return mShouldSchedule && mIsMountingEnabled && !mDestroyed;
+    }
+
+    /** Mounts everything that is waiting, like a frame, but does not advance animations. */
+    @UiThread
+    @ThreadConfined(UI)
+    void mountBeforeFrame() {
+      FabricUIManagerBinding binding = mBinding;
+      if (binding != null) {
+        binding.drainPreallocateViewsQueue();
+      }
+
+      mIsMountingBeforeFrame = true;
+      try {
+        mMountItemDispatcher.tryDispatchMountItems();
+      } catch (Exception ex) {
+        FLog.e(TAG, "Exception thrown when mounting before the frame", ex);
+        mIsMountingEnabled = false;
+        throw ex;
+      } finally {
+        mIsMountingBeforeFrame = false;
+      }
     }
   }
 }

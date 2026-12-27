@@ -63,6 +63,12 @@ class EventEmitter {
    */
   void setShadowNodeFamily(std::weak_ptr<const ShadowNodeFamily> shadowNodeFamily);
 
+  /*
+   * The family of the node this emitter belongs to, or `nullptr` once it is
+   * gone.
+   */
+  std::shared_ptr<const ShadowNodeFamily> getShadowNodeFamily() const;
+
   const SharedEventTarget &getEventTarget() const;
 
   /*

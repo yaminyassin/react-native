@@ -57,6 +57,65 @@ class ComponentDescriptorFeatureFlagsTest : public testing::Test {
   }
 };
 
+// NOLINTNEXTLINE(modernize-avoid-c-arrays)
+constexpr char CountingComponentName[] = "Counting";
+
+class CountingProps : public Props {
+ public:
+  CountingProps() = default;
+  CountingProps(
+      const PropsParserContext& context,
+      const CountingProps& sourceProps,
+      const RawProps& rawProps)
+      : Props(context, sourceProps, rawProps) {
+    constructionCount++;
+  }
+
+  static inline int constructionCount{0};
+};
+
+using CountingComponentDescriptor = ConcreteComponentDescriptor<
+    ConcreteShadowNode<CountingComponentName, ShadowNode, CountingProps>>;
+
+// Parses props on its own, like the descriptors of some libraries.
+class SelfParsingComponentDescriptor : public CountingComponentDescriptor {
+ public:
+  using CountingComponentDescriptor::CountingComponentDescriptor;
+
+  Props::Shared cloneProps(
+      const PropsParserContext& context,
+      const Props::Shared& props,
+      RawProps rawProps) const override {
+    rawProps.parse(rawPropsParser_);
+    return ConcreteShadowNode::Props(context, rawProps, props);
+  }
+};
+
+template <typename DescriptorT>
+void expectReadsKeysOnFirstUse() {
+  ContextContainer contextContainer{};
+  PropsParserContext parserContext{-1, contextContainer};
+  CountingProps::constructionCount = 0;
+
+  DescriptorT descriptor{ComponentDescriptorParameters{}};
+  EXPECT_EQ(CountingProps::constructionCount, 0);
+
+  // One construction reads the keys, the other makes the props.
+  auto first = descriptor.cloneProps(
+      parserContext,
+      nullptr,
+      RawProps(folly::dynamic::object("nativeID", "first")));
+  EXPECT_EQ(first->nativeId, "first");
+  EXPECT_EQ(CountingProps::constructionCount, 2);
+
+  auto second = descriptor.cloneProps(
+      parserContext,
+      first,
+      RawProps(folly::dynamic::object("nativeID", "second")));
+  EXPECT_EQ(second->nativeId, "second");
+  EXPECT_EQ(CountingProps::constructionCount, 3);
+}
+
 } // namespace
 
 TEST_F(
@@ -108,6 +167,14 @@ TEST_F(
       first,
       RawProps(*runtime, facebook::jsi::Value(*runtime, rawValues)));
   EXPECT_EQ(second->nativeId, "second");
+}
+
+TEST(ComponentDescriptorTest, readsPropKeysOnFirstUse) {
+  expectReadsKeysOnFirstUse<CountingComponentDescriptor>();
+}
+
+TEST(ComponentDescriptorTest, readsPropKeysWhenDescriptorParsesPropsItself) {
+  expectReadsKeysOnFirstUse<SelfParsingComponentDescriptor>();
 }
 
 TEST(ComponentDescriptorTest, createShadowNode) {

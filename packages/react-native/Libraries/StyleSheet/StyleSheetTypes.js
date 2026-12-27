@@ -957,6 +957,15 @@ export type ____ViewStyle_InternalBase = Readonly<{
    * Controls whether the View can be the target of touch events.
    */
   pointerEvents?: 'auto' | 'none' | 'box-none' | 'box-only',
+  /**
+   * Which touch gestures native views like `ScrollView` may take over from
+   * JavaScript, like in CSS: `auto`, `none`, `manipulation`, or a combination
+   * of `pan-x` (or `pan-left` or `pan-right`), `pan-y` (or `pan-up` or
+   * `pan-down`) and `pinch-zoom`, for example `pan-y pinch-zoom`.
+   *
+   * Only with the shared pointer events backend.
+   */
+  touchAction?: string,
   cursor?: CursorValue,
   boxShadow?: ReadonlyArray<BoxShadowValue> | string,
   filter?: ReadonlyArray<FilterFunction> | string,

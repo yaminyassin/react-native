@@ -23,6 +23,10 @@ import NativeFantom, {
 } from '../../../packages/react-native/src/private/testing/fantom/specs/NativeFantom';
 import * as Benchmark from './Benchmark';
 import {getConstants} from './Constants';
+import {
+  rootCleanups,
+  runOnUIThread as runTaskOnUIThread,
+} from './FantomInternals';
 import getFantomRenderedOutput from './getFantomRenderedOutput';
 import Screenshot from './Screenshot';
 import {Dimensions, LogBox} from 'react-native';
@@ -203,6 +207,9 @@ class Root {
 
   destroy() {
     // TODO: check for leaks.
+    for (const cleanUp of rootCleanups) {
+      cleanUp(this.#surfaceId);
+    }
     NativeFantom.stopSurface(this.#surfaceId);
     popDimensions(this.#surfaceId);
     NativeFantom.flushMessageQueue();
@@ -417,8 +424,7 @@ export function getDefinedEventHandlers(
  * ```
  */
 export function runOnUIThread(task: () => void) {
-  task();
-  NativeFantom.flushEventQueue();
+  runTaskOnUIThread(task);
 }
 
 /**
@@ -831,6 +837,51 @@ export function takeJSMemoryHeapSnapshot(): void {
 
 export * from './HighResTimeStampMock';
 export * from './TimerMock';
+export {pauseMounting, resumeMounting} from './MountingControl';
+export {
+  startNativeEventLog,
+  stopNativeEventLog,
+  takeNativeEventLog,
+} from './NativeEventLog';
+export type {NativeEventLogEntry, PointerEventFields} from './NativeEventLog';
+export {
+  MouseButton,
+  createPointer,
+  findHitPathAtPoint,
+  getNativeTag,
+  resetPointerInput,
+} from './PointerInput';
+export type {
+  ModifierKeys,
+  MouseButtonValue,
+  NativeScrollView,
+  Pointer,
+  PointerFieldOverrides,
+  PointerOptions,
+  PointerSampleKind,
+  PointerSampleOptions,
+  PointerSampleResult,
+  PointerType,
+  TouchAction,
+} from './PointerInput';
+export {
+  POINTER_EVENT_SHORT_NAMES,
+  createPointerEventRecorder,
+  formatNativePointerEvents,
+  formatPointerEventDeliveries,
+  formatPointerEvents,
+} from './PointerEventRecorder';
+export type {
+  NativePointerEventFormatOptions,
+  NativePointerEventRecord,
+  PointerEventDelivery,
+  PointerEventFormatOptions,
+  PointerEventName,
+  PointerEventRecorder,
+  PointerEventRecorderProps,
+  RecordedEvent,
+  RecorderListenOptions,
+} from './PointerEventRecorder';
 
 function runLogBoxCheck() {
   if (isLogBoxCheckEnabled && LogBox.isInstalled()) {

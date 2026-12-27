@@ -48,8 +48,12 @@ type AnimatedValueListeners = Array<{
 
 export default function createAnimatedPropsHook(
   allowlist: ?AnimatedPropsAllowlist,
+  isRefNativeView: boolean = false,
 ): AnimatedPropsHook {
-  const useAnimatedPropsMemo = createAnimatedPropsMemoHook(allowlist);
+  const useAnimatedPropsMemo = createAnimatedPropsMemoHook(
+    allowlist,
+    isRefNativeView,
+  );
 
   return function useAnimatedProps<TProps extends {...}, TInstance>(
     props: TProps,
@@ -61,12 +65,16 @@ export default function createAnimatedPropsHook(
     const rootTag = useContext(RootTagContext);
 
     const node = useAnimatedPropsMemo(
-      () =>
+      // NOTE: This must not capture `props`. Otherwise, the callbacks that are
+      // memoized with `node` keep the props of the first render alive.
+      (currentProps, prevNode) =>
         new AnimatedProps(
-          props,
-          () => onUpdateRef.current?.(),
+          currentProps,
+          createUpdateCallback(onUpdateRef),
           allowlist,
           rootTag,
+          null,
+          prevNode,
         ),
       props,
     );
@@ -216,6 +224,16 @@ export default function createAnimatedPropsHook(
 
     return [reduceAnimatedProps<TProps>(node, props), refEffect];
   };
+}
+
+/**
+ * In development, functions keep their whole scope alive. This is not inlined
+ * above because then each node would keep the previous one alive, and so on.
+ */
+function createUpdateCallback(
+  onUpdateRef: Readonly<{current: UpdateCallback | null}>,
+): UpdateCallback {
+  return () => onUpdateRef.current?.();
 }
 
 function reduceAnimatedProps<TProps>(

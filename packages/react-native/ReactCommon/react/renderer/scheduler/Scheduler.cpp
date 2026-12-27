@@ -23,6 +23,7 @@
 #include <react/renderer/mounting/MountingOverrideDelegate.h>
 #include <react/renderer/mounting/ShadowViewMutation.h>
 #include <react/renderer/observers/events/EventPerformanceLogger.h>
+#include <react/renderer/pointerevents/PointerEventsBackend.h>
 #include <react/renderer/runtimescheduler/RuntimeScheduler.h>
 #include <react/renderer/uimanager/LayoutEventEmitter.h>
 #include <react/renderer/uimanager/UIManager.h>
@@ -91,8 +92,15 @@ Scheduler::Scheduler(
                        HighResTimeStamp eventTimestamp) {
     uiManager->visitBinding(
         [&](const UIManagerBinding& uiManagerBinding) {
-          uiManagerBinding.dispatchEvent(
-              runtime, eventTarget, type, priority, payload, eventTimestamp);
+          if (payload.getType() != EventPayloadType::PointerEventsEntry) {
+            uiManagerBinding.dispatchEvent(
+                runtime, eventTarget, type, priority, payload, eventTimestamp);
+          } else if (auto backend = uiManager->getPointerEventsBackend()) {
+            backend->dispatchEvents(
+                runtime, payload, [&](const auto&... event) {
+                  uiManagerBinding.dispatchEvent(runtime, event...);
+                });
+          }
         },
         runtime);
   };
@@ -140,6 +148,13 @@ Scheduler::Scheduler(
     uiManager->unstable_setAnimationBackend(animationBackend);
   }
 
+  auto pointerEventsBackend = std::shared_ptr<PointerEventsBackend>{};
+  if (ReactNativeFeatureFlags::enableSharedPointerEventsBackend()) {
+    pointerEventsBackend = std::make_shared<PointerEventsBackend>(
+        uiManager, eventDispatcher, eventPerformanceLogger_);
+    uiManager->setPointerEventsBackend(pointerEventsBackend);
+  }
+
   auto bindingsExecutor =
       schedulerToolbox.bridgelessBindingsExecutor.has_value()
       ? schedulerToolbox.bridgelessBindingsExecutor.value()
@@ -162,6 +177,10 @@ Scheduler::Scheduler(
   // Layout events (`onLayout`) are emitted as a standalone consumer of the
   // `shadowTreeDidCommit` commit hook.
   commitHooks_.push_back(std::make_shared<LayoutEventEmitter>());
+
+  if (pointerEventsBackend != nullptr) {
+    commitHooks_.push_back(pointerEventsBackend);
+  }
 
   uiManager_ = uiManager;
 

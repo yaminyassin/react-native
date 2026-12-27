@@ -7,6 +7,7 @@
 
 #include <memory>
 #include <queue>
+#include <thread>
 #include <utility>
 
 #include <gmock/gmock.h>
@@ -30,6 +31,11 @@ class MockTimerRegistry : public PlatformTimerRegistry {
   MOCK_METHOD(void, createTimer, (uint32_t, double), (override));
   MOCK_METHOD(void, createRecurringTimer, (uint32_t, double), (override));
   MOCK_METHOD(void, deleteTimer, (uint32_t), (override));
+};
+
+class MockAnimationFrameTimerRegistry : public MockTimerRegistry {
+ public:
+  MOCK_METHOD(void, createAnimationFrameTimer, (uint32_t), (override));
 };
 
 class MockMessageQueueThread : public MessageQueueThread {
@@ -224,6 +230,12 @@ class ReactInstanceTest : public ::testing::Test {
 
   void step() {
     messageQueueThread_->guardedTick();
+  }
+
+  // Some platforms call timers from a thread of their own, for example Android
+  // from the UI thread.
+  void callTimerFromPlatformThread(uint32_t timerID) {
+    std::thread([&] { timerManager_->callTimer(timerID); }).join();
   }
 
   jsi::Runtime* runtime_{};
@@ -552,6 +564,162 @@ TEST_F(ReactInstanceTest, testClearIntervalWithInvalidArgs) {
   expectNoError();
 }
 
+TEST_F(ReactInstanceTest, testSetIntervalWhileJSThreadIsBusy) {
+  initializeRuntimeWithScript("");
+
+  uint32_t timerID{0};
+  EXPECT_CALL(*mockRegistry_, createRecurringTimer(_, 100))
+      .WillOnce(SaveArg<0>(&timerID));
+  eval("var result = 0; setInterval(() => { result++; }, 100);");
+
+  // The platform keeps calling the timer, but the callbacks that were missed
+  // must not all run once the JS thread is free.
+  callTimerFromPlatformThread(timerID);
+  callTimerFromPlatformThread(timerID);
+  callTimerFromPlatformThread(timerID);
+  step();
+  EXPECT_EQ(eval("result").asNumber(), 1.0);
+
+  callTimerFromPlatformThread(timerID);
+  step();
+  EXPECT_EQ(eval("result").asNumber(), 2.0);
+}
+
+TEST_F(ReactInstanceTest, testSetIntervalCalledDuringItsCallback) {
+  initializeRuntimeWithScript("");
+
+  uint32_t timerID{0};
+  EXPECT_CALL(*mockRegistry_, createRecurringTimer(_, 100))
+      .WillOnce(SaveArg<0>(&timerID));
+  runtime_->global().setProperty(
+      *runtime_,
+      "missTwoCalls",
+      jsi::Function::createFromHostFunction(
+          *runtime_,
+          jsi::PropNameID::forAscii(*runtime_, "missTwoCalls"),
+          0,
+          [&](jsi::Runtime&, const jsi::Value&, const jsi::Value*, size_t) {
+            callTimerFromPlatformThread(timerID);
+            callTimerFromPlatformThread(timerID);
+            return jsi::Value::undefined();
+          }));
+  eval(R"xyz123(
+var result = 0;
+setInterval(() => {
+  if (++result === 1) {
+    missTwoCalls();
+  }
+}, 100);
+  )xyz123");
+
+  // A callback that takes a bit longer than its period does not lose its turn,
+  // but no more than one call waits for it.
+  callTimerFromPlatformThread(timerID);
+  step();
+  EXPECT_EQ(eval("result").asNumber(), 2.0);
+}
+
+TEST_F(ReactInstanceTest, testSetIntervalWhileOtherIntervalWaits) {
+  initializeRuntimeWithScript("");
+
+  std::vector<uint32_t> timerIDs;
+  EXPECT_CALL(*mockRegistry_, createRecurringTimer(_, _))
+      .Times(2)
+      .WillRepeatedly(
+          [&](uint32_t timerID, double) { timerIDs.push_back(timerID); });
+  eval(R"xyz123(
+var result = '';
+setInterval(() => { result += 'a'; }, 100);
+setInterval(() => { result += 'b'; }, 200);
+  )xyz123");
+
+  callTimerFromPlatformThread(timerIDs[0]);
+  callTimerFromPlatformThread(timerIDs[1]);
+  callTimerFromPlatformThread(timerIDs[0]);
+  step();
+  EXPECT_EQ(eval("result").asString(*runtime_).utf8(*runtime_), "ab");
+}
+
+TEST_F(ReactInstanceTest, testSetIntervalWithThrowingCallback) {
+  initializeRuntimeWithScript("");
+
+  uint32_t timerID{0};
+  EXPECT_CALL(*mockRegistry_, createRecurringTimer(_, 100))
+      .WillOnce(SaveArg<0>(&timerID));
+  eval(R"xyz123(
+var result = 0;
+setInterval(() => {
+  result++;
+  throw new Error('interval');
+}, 100);
+  )xyz123");
+
+  callTimerFromPlatformThread(timerID);
+  step();
+  callTimerFromPlatformThread(timerID);
+  step();
+  EXPECT_EQ(eval("result").asNumber(), 2.0);
+}
+
+TEST_F(ReactInstanceTest, testSetIntervalAfterWaitingCallIsDiscarded) {
+  initializeRuntimeWithScript("");
+
+  uint32_t timerID{0};
+  EXPECT_CALL(*mockRegistry_, createRecurringTimer(_, 100))
+      .WillOnce(SaveArg<0>(&timerID));
+  eval("var result = 0; setInterval(() => { result++; }, 100);");
+
+  // An uncaught error empties the task queue, so this call never runs.
+  instance_->getUnbufferedRuntimeExecutor()([](jsi::Runtime& runtime) {
+    throw jsi::JSError(runtime, "uncaught error");
+  });
+  callTimerFromPlatformThread(timerID);
+  step();
+  EXPECT_EQ(eval("result").asNumber(), 0.0);
+
+  callTimerFromPlatformThread(timerID);
+  step();
+  EXPECT_EQ(eval("result").asNumber(), 1.0);
+}
+
+TEST_F(ReactInstanceTest, testClearIntervalWhileCallWaits) {
+  initializeRuntimeWithScript("");
+
+  uint32_t timerID{0};
+  EXPECT_CALL(*mockRegistry_, createRecurringTimer(_, 100))
+      .WillOnce(SaveArg<0>(&timerID));
+  eval("var result = 0; var handle = setInterval(() => { result++; }, 100);");
+
+  callTimerFromPlatformThread(timerID);
+  EXPECT_CALL(*mockRegistry_, deleteTimer(timerID));
+  runtime_->evaluateJavaScript(
+      std::make_unique<jsi::StringBuffer>("clearInterval(handle);"), "");
+  callTimerFromPlatformThread(timerID);
+  step();
+  step();
+  EXPECT_EQ(eval("result").asNumber(), 0.0);
+}
+
+TEST_F(ReactInstanceTest, testSetTimeoutFromPlatformThread) {
+  initializeRuntimeWithScript("");
+
+  std::vector<uint32_t> timerIDs;
+  EXPECT_CALL(*mockRegistry_, createTimer(_, 0))
+      .Times(2)
+      .WillRepeatedly(
+          [&](uint32_t timerID, double) { timerIDs.push_back(timerID); });
+  eval(R"xyz123(
+var result = '';
+setTimeout(() => { result += 'a'; }, 0);
+setTimeout(() => { result += 'b'; }, 0);
+  )xyz123");
+
+  callTimerFromPlatformThread(timerIDs[0]);
+  callTimerFromPlatformThread(timerIDs[1]);
+  step();
+  EXPECT_EQ(eval("result").asString(*runtime_).utf8(*runtime_), "ab");
+}
+
 TEST_F(ReactInstanceTest, testRequestAnimationFrame) {
   initializeRuntimeWithScript("");
 
@@ -604,6 +772,19 @@ function getResult() {
   timerManager_->callTimer(timerID);
   step();
   EXPECT_EQ(getResult.call(*runtime_).getNumber(), 123456);
+}
+
+TEST_F(ReactInstanceTest, testRequestAnimationFrameWithPlatformFrames) {
+  auto registry = std::make_unique<MockAnimationFrameTimerRegistry>();
+  EXPECT_CALL(*registry, createAnimationFrameTimer(_)).Times(1);
+  EXPECT_CALL(*registry, createTimer(_, 0)).Times(1);
+  TimerManager timerManager(std::move(registry));
+  timerManager.attachGlobals(*runtime_);
+
+  eval(R"xyz123(
+requestAnimationFrame(() => {});
+setTimeout(() => {}, 0);
+  )xyz123");
 }
 
 TEST_F(ReactInstanceTest, testRequestAnimationFrameWithInvalidArgs) {

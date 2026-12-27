@@ -4,7 +4,7 @@
  * This source code is licensed under the MIT license found in the
  * LICENSE file in the root directory of this source tree.
  *
- * @generated SignedSource<<61680bacc6de25d774aa8c906f0c4f8e>>
+ * @generated SignedSource<<0fba94144cbba75bcdf2b01317d146f5>>
  */
 
 /**
@@ -227,6 +227,11 @@ class ReactNativeFeatureFlags {
   RN_EXPORT static bool enableImageTransparentTintColor();
 
   /**
+   * Send the events of a commit on Android (`onLayout`) as soon as the commit is mounted and JavaScript has nothing else to do, instead of with the next frame.
+   */
+  RN_EXPORT static bool enableImmediateLayoutEventBeatAndroid();
+
+  /**
    * Dispatches state updates for content offset changes synchronously on the main thread.
    */
   RN_EXPORT static bool enableImmediateUpdateModeForContentOffsetChanges();
@@ -330,6 +335,11 @@ class ReactNativeFeatureFlags {
    * Enables the ResizeObserver Web API in React Native.
    */
   RN_EXPORT static bool enableResizeObserverByDefault();
+
+  /**
+   * Derive W3C pointer events in the shared pointer events backend, on platforms that send it their pointer input.
+   */
+  RN_EXPORT static bool enableSharedPointerEventsBackend();
 
   /**
    * When enabled, it will use SwiftUI for filter effects like blur on iOS.

@@ -158,13 +158,13 @@ YogaLayoutableShadowNode::YogaLayoutableShadowNode(
 }
 
 void YogaLayoutableShadowNode::completeClone(
-    const ShadowNode& /*sourceShadowNode*/,
+    const ShadowNode& sourceShadowNode,
     const ShadowNodeFragment& fragment) {
   if (getTraits().check(ShadowNodeTraits::Trait::MeasurableYogaNode) &&
       // New children means we must always dirty to visit. Otherwise, ask the
       // Node if the new revision invalidates measurement.
       (fragment.children ||
-       shouldNewRevisionDirtyMeasurement(*this, fragment))) {
+       shouldNewRevisionDirtyMeasurement(sourceShadowNode, fragment))) {
     yogaNode_.setDirty(true);
   }
 }
@@ -327,6 +327,10 @@ bool YogaLayoutableShadowNode::shouldNewRevisionDirtyMeasurement(
     const ShadowNode& /*sourceShadowNode*/,
     const ShadowNodeFragment& /*fragment*/) const {
   return true;
+}
+
+bool YogaLayoutableShadowNode::hasOwnMeasureFunc() const {
+  return yogaNode_.getMeasureFunc() == yogaNodeMeasureCallbackConnector;
 }
 
 // Detects the ABA scenario where a freshly-allocated `yogaNode_` happens

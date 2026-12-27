@@ -10,7 +10,9 @@
 
 import '@react-native/fantom/src/setUpDefaultReactNativeEnvironment';
 
+import {dispatchTrustedEvent} from '../internals/EventTargetInternals';
 import createEventTargetHierarchyWithDepth from './createEventTargetHierarchyWithDepth';
+import * as Fantom from '@react-native/fantom';
 import {
   ReactNativeViewConfigRegistry,
   dispatchNativeEvent,
@@ -301,6 +303,67 @@ describe('EventTarget', () => {
         eventTarget.removeEventListener('eventName', () => {});
       }).not.toThrow();
     });
+
+    it('should NOT remove other listeners', () => {
+      const eventTarget = new EventTarget();
+      const listener = createListener();
+
+      eventTarget.addEventListener('custom', listener);
+      eventTarget.removeEventListener('custom', createListener());
+      eventTarget.dispatchEvent(new Event('custom'));
+
+      expect(listener).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('the `capture` option', () => {
+    const capturingFunction = () => {};
+    capturingFunction.capture = true;
+
+    // Code without types can pass anything.
+    const bubbling: ReadonlyArray<$FlowFixMe> = [
+      undefined,
+      null,
+      false,
+      0,
+      '',
+      {},
+      {capture: false},
+      () => {},
+    ];
+    const capturing: ReadonlyArray<$FlowFixMe> = [
+      true,
+      1,
+      'capture',
+      {capture: true},
+      capturingFunction,
+    ];
+
+    for (const [name, sameValues, otherValues] of [
+      ['bubbling', bubbling, capturing],
+      ['capturing', capturing, bubbling],
+    ]) {
+      it(`should be read in the same way when a ${name} listener is added and removed`, () => {
+        for (const addedWith of sameValues) {
+          const eventTarget = new EventTarget();
+          const listener = createListener();
+          eventTarget.addEventListener('custom', listener, addedWith);
+
+          for (const removedWith of otherValues) {
+            eventTarget.removeEventListener('custom', listener, removedWith);
+          }
+          eventTarget.dispatchEvent(new Event('custom'));
+          expect(listener).toHaveBeenCalledTimes(1);
+
+          for (const removedWith of sameValues) {
+            eventTarget.addEventListener('custom', listener, addedWith);
+            eventTarget.removeEventListener('custom', listener, removedWith);
+            eventTarget.dispatchEvent(new Event('custom'));
+            expect(listener).toHaveBeenCalledTimes(1);
+          }
+        }
+      });
+    }
   });
 
   describe('internal `dispatchNativeEvent`', () => {
@@ -371,6 +434,26 @@ describe('EventTarget', () => {
 
       expect(listenerFunction.mock.lastCall[0]).toBe(event);
       expect(handleEventMethod.mock.lastCall[0]).toBe(event);
+    });
+
+    it('dispatches an event again that a listener stopped', () => {
+      const eventTarget = new EventTarget();
+      let isStopped = true;
+      eventTarget.addEventListener('custom', event => {
+        if (isStopped) {
+          event.stopImmediatePropagation();
+        }
+      });
+      const listener = createListener();
+      eventTarget.addEventListener('custom', listener);
+
+      const event = new Event('custom');
+      eventTarget.dispatchEvent(event);
+      expect(listener).toHaveBeenCalledTimes(0);
+
+      isStopped = false;
+      eventTarget.dispatchEvent(event);
+      expect(listener).toHaveBeenCalledTimes(1);
     });
 
     it('sets the global `event` value to the event while it is in dispatch', () => {
@@ -451,6 +534,36 @@ describe('EventTarget', () => {
       eventTarget.dispatchEvent(event);
 
       expect(event.isTrusted).toBe(false);
+    });
+
+    it('reports the error of a listener after the dispatch', () => {
+      const timers = Fantom.installTimerMock();
+      try {
+        const eventTarget = new EventTarget();
+        const listener = createListener();
+        // $FlowExpectedError[incompatible-type]
+        eventTarget.addEventListener('custom', null);
+        eventTarget.addEventListener('custom', () => {
+          throw new Error('from a listener');
+        });
+        eventTarget.addEventListener('custom', listener);
+
+        eventTarget.dispatchEvent(new Event('custom'));
+
+        expect(listener).toHaveBeenCalledTimes(1);
+        expect(timers.getPendingTimerCount()).toBe(1);
+        expect(() => timers.runAllTimers()).toThrow('from a listener');
+
+        // The events of the platform throw it at once, and only then.
+        expect(() => {
+          // $FlowExpectedError[incompatible-type] The global classes have other types.
+          dispatchTrustedEvent(eventTarget, new Event('custom'), true);
+        }).toThrow('from a listener');
+        expect(listener).toHaveBeenCalledTimes(2);
+        expect(timers.getPendingTimerCount()).toBe(0);
+      } finally {
+        timers.uninstall();
+      }
     });
 
     it('should call listeners in the same target in the order in which they were added', () => {
@@ -849,6 +962,18 @@ describe('EventTarget', () => {
 
         expect(event.defaultPrevented).toBe(false);
       });
+
+      it('should cancel cancelable events in listeners after a passive one', () => {
+        const [node] = createEventTargetHierarchyWithDepth(1);
+
+        node.addEventListener('custom', () => {}, {passive: true});
+        node.addEventListener('custom', event => event.preventDefault());
+
+        const event = new Event('custom', {cancelable: true});
+
+        expect(node.dispatchEvent(event)).toBe(false);
+        expect(event.defaultPrevented).toBe(true);
+      });
     });
 
     describe('events with `once`', () => {
@@ -874,6 +999,23 @@ describe('EventTarget', () => {
         node.dispatchEvent(event);
 
         expect(listener).toHaveBeenCalledTimes(1);
+      });
+    });
+
+    describe('adding a listener again', () => {
+      it('should NOT change its options', () => {
+        const [node] = createEventTargetHierarchyWithDepth(1);
+        const listener = createListener();
+
+        node.addEventListener('custom', listener);
+        node.addEventListener('custom', listener, {once: true});
+
+        const event = new Event('custom');
+
+        node.dispatchEvent(event);
+        node.dispatchEvent(event);
+
+        expect(listener).toHaveBeenCalledTimes(2);
       });
     });
 
@@ -932,6 +1074,50 @@ describe('EventTarget', () => {
         node.dispatchEvent(event);
 
         expect(listener).toHaveBeenCalledTimes(1);
+      });
+
+      it('should NOT call the listener when the signal is aborted during the dispatch, but when it is added again', () => {
+        const [node] = createEventTargetHierarchyWithDepth(1);
+        const abortController = new AbortController();
+        const listener = createListener();
+
+        node.addEventListener('custom', () => abortController.abort());
+        node.addEventListener('custom', listener, {
+          signal: abortController.signal,
+        });
+
+        const event = new Event('custom');
+
+        node.dispatchEvent(event);
+
+        expect(listener).not.toHaveBeenCalled();
+
+        node.addEventListener('custom', listener);
+        node.dispatchEvent(event);
+
+        expect(listener).toHaveBeenCalledTimes(1);
+      });
+
+      it('should remove the listener before listeners of the signal are called', () => {
+        const [node] = createEventTargetHierarchyWithDepth(1);
+
+        resetListenerCallOrder();
+
+        const listener = createListener();
+
+        const abortController = new AbortController();
+        const {signal} = abortController;
+        signal.addEventListener('abort', event => {
+          event.stopImmediatePropagation();
+          node.dispatchEvent(new Event('custom'));
+        });
+        node.addEventListener('custom', listener, {signal});
+
+        abortController.abort();
+
+        node.dispatchEvent(new Event('custom'));
+
+        expect(listener).not.toHaveBeenCalled();
       });
     });
 

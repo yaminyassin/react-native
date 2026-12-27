@@ -45,6 +45,13 @@ class EventDispatcher {
   void dispatchEvent(RawEvent &&rawEvent) const;
 
   /*
+   * The two halves of `dispatchEvent`, for an event that JavaScript does not
+   * hear in the same form as native listeners.
+   */
+  bool notifyListeners(const RawEvent &rawEvent) const;
+  void enqueueEvent(RawEvent &&rawEvent) const;
+
+  /*
    * Experimental API exposed to support EventEmitter::experimental_flushSync.
    */
   void experimental_flushSync(Tag tag) const;

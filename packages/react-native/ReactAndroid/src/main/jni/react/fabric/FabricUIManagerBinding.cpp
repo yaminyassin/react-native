@@ -14,6 +14,7 @@
 #include "FabricMountingManager.h"
 #include "FocusOrderingHelper.h"
 
+#include <android/input.h>
 #include <cxxreact/TraceSection.h>
 #include <fbjni/fbjni.h>
 #include <glog/logging.h>
@@ -26,11 +27,14 @@
 #include <react/renderer/core/EventEmitter.h>
 #include <react/renderer/core/conversions.h>
 #include <react/renderer/imagemanager/ImageFetcher.h>
+#include <react/renderer/pointerevents/PointerEventsBackend.h>
 #include <react/renderer/scheduler/Scheduler.h>
 #include <react/renderer/scheduler/SchedulerDelegate.h>
 #include <react/renderer/scheduler/SchedulerToolbox.h>
 #include <react/renderer/uimanager/primitives.h>
 #include <react/utils/ContextContainer.h>
+
+#include <array>
 
 namespace facebook::react {
 
@@ -557,6 +561,126 @@ void FabricUIManagerBinding::setConstraints(
   }
 }
 
+#pragma mark - Pointer events
+
+/* Null after React Native has stopped, or when the feature flag is off. */
+static std::shared_ptr<PointerEventsBackend> getPointerEventsBackend(
+    const std::shared_ptr<Scheduler>& scheduler) {
+  return scheduler != nullptr
+      ? scheduler->getUIManager()->getPointerEventsBackend()
+      : nullptr;
+}
+
+static std::shared_ptr<const ShadowNodeFamily> getShadowNodeFamily(
+    jni::alias_ref<EventEmitterWrapper::jhybridobject> eventEmitterWrapper) {
+  if (!eventEmitterWrapper) {
+    return nullptr;
+  }
+  auto eventEmitter = SharedEventEmitter{};
+  try {
+    // A surface that stops destroys its emitters, on any thread.
+    auto lock = eventEmitterWrapper->lock();
+    eventEmitter = eventEmitterWrapper->cthis()->eventEmitter;
+  } catch (const jni::JniException&) {
+  }
+  return eventEmitter == nullptr ? nullptr
+                                 : eventEmitter->getShadowNodeFamily();
+}
+
+// `PointerSampleReceiver.kt` describes the arguments and the result.
+jboolean FabricUIManagerBinding::handlePointerSample(
+    jint surfaceId,
+    jni::alias_ref<EventEmitterWrapper::jhybridobject> target,
+    jfloat targetX,
+    jfloat targetY,
+    jboolean isInSurface,
+    jboolean isTargetKnown,
+    jboolean isDirect,
+    jboolean canHover,
+    jboolean isCancelled,
+    jint pointerId,
+    jint pointerType,
+    jint buttons,
+    jint metaState,
+    jni::alias_ref<jdoubleArray> readings,
+    jint readingCount) {
+  auto backend = getPointerEventsBackend(getScheduler());
+  if (backend == nullptr) {
+    return true;
+  }
+  if (isTargetKnown == 0 && backend->needsTarget(pointerId, buttons)) {
+    return false;
+  }
+
+  auto sample = PointerSample{};
+  sample.isDirect = isDirect != 0;
+  sample.canHover = canHover != 0;
+  sample.isCancelled = isCancelled != 0;
+  sample.isTargetKnown = isTargetKnown != 0;
+  if (isInSurface != 0) {
+    sample.target = getShadowNodeFamily(target);
+    if (sample.target == nullptr) {
+      sample.target = backend->getRoot(surfaceId);
+    }
+    sample.targetPoint = {.x = targetX, .y = targetY};
+  }
+
+  auto& event = sample.event;
+  event.pointerId = pointerId;
+  event.pointerType = pointerType == 1 ? "mouse"
+      : pointerType == 2               ? "pen"
+                                       : "touch";
+  event.buttons = buttons;
+  event.ctrlKey = (metaState & AMETA_CTRL_ON) != 0;
+  event.shiftKey = (metaState & AMETA_SHIFT_ON) != 0;
+  event.altKey = (metaState & AMETA_ALT_ON) != 0;
+  event.metaKey = (metaState & AMETA_META_ON) != 0;
+
+  auto coalescedEvents = std::vector<W3CPointerEvent>{};
+  if (readingCount > 1) {
+    coalescedEvents.reserve(readingCount);
+  }
+  auto reading = std::array<jdouble, 10>{};
+  for (auto index = 0; index < readingCount; index++) {
+    readings->getRegion(
+        static_cast<jsize>(index * reading.size()),
+        reading.size(),
+        reading.data());
+    event.timeStamp = HighResTimeStamp::fromDOMHighResTimeStamp(reading[0]);
+    event.clientPoint = {
+        .x = static_cast<Float>(reading[1]),
+        .y = static_cast<Float>(reading[2])};
+    event.screenPoint = {
+        .x = static_cast<Float>(reading[3]),
+        .y = static_cast<Float>(reading[4])};
+    event.width = static_cast<Float>(reading[5]);
+    event.height = static_cast<Float>(reading[6]);
+    event.pressure = static_cast<Float>(reading[7]);
+    event.altitudeAngle = static_cast<Float>(reading[8]);
+    event.azimuthAngle = static_cast<Float>(reading[9]);
+    if (readingCount > 1) {
+      coalescedEvents.push_back(event);
+    }
+  }
+  event.coalescedEvents = std::move(coalescedEvents);
+  backend->handleSample(std::move(sample));
+  return true;
+}
+
+jboolean FabricUIManagerBinding::canPan(
+    jint pointerId,
+    jint viewTag,
+    jfloat distanceX,
+    jfloat distanceY) {
+  auto backend = getPointerEventsBackend(getScheduler());
+  return backend == nullptr ||
+      backend->canPan(
+          pointerId,
+          viewTag,
+          {.x = static_cast<Float>(distanceX),
+           .y = static_cast<Float>(distanceY)});
+}
+
 #pragma mark - Install/uninstall java binding
 
 void FabricUIManagerBinding::installFabricUIManager(
@@ -634,6 +758,13 @@ void FabricUIManagerBinding::installFabricUIManager(
       runtimeExecutor, contextContainer, this);
   scheduler_ =
       std::make_shared<Scheduler>(toolbox, animationDriver_.get(), this);
+
+  if (auto backend = scheduler_->getUIManager()->getPointerEventsBackend()) {
+    static const auto getMaxTouchPoints =
+        JFabricUIManager::javaClassStatic()->getMethod<jint()>(
+            "getMaxTouchPoints");
+    backend->setMaxTouchPoints(getMaxTouchPoints(javaUIManager));
+  }
 }
 
 void FabricUIManagerBinding::uninstallFabricUIManager() {
@@ -797,7 +928,9 @@ void FabricUIManagerBinding::schedulerDidRequestPreliminaryViewAllocation(
   // Only the Views of ShadowNode that were pre-allocated (forms views) need
   // to be destroyed if the ShadowNode is destroyed and no mount created its
   // View.
-  if (shadowNode.getTraits().check(ShadowNodeTraits::Trait::FormsView)) {
+  if (shadowNode.getTraits().check(ShadowNodeTraits::Trait::FormsView) &&
+      !shadowNode.getTraits().check(
+          ShadowNodeTraits::Trait::ForceFlattenView)) {
     shadowNode.getFamilyShared()->onFamilyDestroyed(
         [weakMountingManager =
              std::weak_ptr(mountingManager)](const ShadowNodeFamily& family) {
@@ -929,6 +1062,9 @@ void FabricUIManagerBinding::registerNatives() {
           "drainPreallocateViewsQueue",
           FabricUIManagerBinding::drainPreallocateViewsQueue),
       makeNativeMethod("reportMount", FabricUIManagerBinding::reportMount),
+      makeNativeMethod(
+          "handlePointerSample", FabricUIManagerBinding::handlePointerSample),
+      makeNativeMethod("canPan", FabricUIManagerBinding::canPan),
       makeNativeMethod(
           "pullAndExecuteTransaction",
           FabricUIManagerBinding::pullAndExecuteTransaction),

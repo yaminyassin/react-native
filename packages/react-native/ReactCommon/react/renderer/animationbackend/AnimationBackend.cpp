@@ -348,10 +348,15 @@ void AnimationBackend::requestAsyncFlushForSurfaces(
 
 void AnimationBackend::clearRegistry(SurfaceId surfaceId) {
   animatedPropsRegistry_->clear(surfaceId);
+  registryClearCount_++;
 }
 
 void AnimationBackend::clearRegistryOnSurfaceStop(SurfaceId surfaceId) {
   animatedPropsRegistry_->clearOnSurfaceStop(surfaceId);
+}
+
+uint32_t AnimationBackend::getRegistryClearCount() const {
+  return registryClearCount_;
 }
 
 const LayoutableShadowNode::TransformOverrideProvider*

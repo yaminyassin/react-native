@@ -77,9 +77,7 @@ void EventBeat::induce() const {
         }
 
         isBeatCallbackScheduled_ = false;
-        if (beatCallback_) {
-          beatCallback_(runtime);
-        }
+        runBeatCallback(runtime);
       });
 
   if (isSynchronousRequested_) {
@@ -87,6 +85,12 @@ void EventBeat::induce() const {
     runtimeScheduler_.executeNowOnTheSameThread(std::move(beat));
   } else {
     runtimeScheduler_.scheduleWork(std::move(beat));
+  }
+}
+
+void EventBeat::runBeatCallback(jsi::Runtime& runtime) const {
+  if (beatCallback_) {
+    beatCallback_(runtime);
   }
 }
 

@@ -112,16 +112,44 @@ class PreparedTextCacheKey final {
 constexpr auto kSimpleThreadSafeCacheSizeCap = size_t{1024};
 
 /*
+ * Limits the memory of the long texts in a cache. Every version of a text that
+ * changes is an entry of its own, so without this limit, a long text that grows
+ * step by step fills a cache with hundreds of megabytes. Only the memory of a
+ * text above 32 KB counts. That is enough for 50 fragments, so the caches keep
+ * as many ordinary texts as their size allows.
+ */
+struct TextCacheWeight {
+  static constexpr size_t maxWeight = 4 * 1024 * 1024;
+  static constexpr size_t maxWeightlessTextSize = 32 * 1024;
+
+  size_t operator()(const AttributedString &attributedString) const
+  {
+    auto textSize = size_t{0};
+    for (const auto &fragment : attributedString.getFragments()) {
+      textSize += sizeof(fragment) + fragment.string.size();
+    }
+    return textSize > maxWeightlessTextSize ? textSize - maxWeightlessTextSize : 0;
+  }
+
+  size_t operator()(const auto &key) const
+  {
+    return (*this)(key.attributedString);
+  }
+};
+
+/*
  * Thread-safe, evicting hash table designed to store text measurement
  * information.
  */
-using TextMeasureCache = SimpleThreadSafeCache<TextMeasureCacheKey, TextMeasurement, kSimpleThreadSafeCacheSizeCap>;
+using TextMeasureCache =
+    SimpleThreadSafeCache<TextMeasureCacheKey, TextMeasurement, kSimpleThreadSafeCacheSizeCap, TextCacheWeight>;
 
 /*
  * Thread-safe, evicting hash table designed to store line measurement
  * information.
  */
-using LineMeasureCache = SimpleThreadSafeCache<LineMeasureCacheKey, LinesMeasurements, kSimpleThreadSafeCacheSizeCap>;
+using LineMeasureCache =
+    SimpleThreadSafeCache<LineMeasureCacheKey, LinesMeasurements, kSimpleThreadSafeCacheSizeCap, TextCacheWeight>;
 
 inline bool areTextAttributesEquivalentLayoutWise(const TextAttributes &lhs, const TextAttributes &rhs)
 {

@@ -13,6 +13,7 @@ import type {
   ViewConfig,
 } from '../Renderer/shims/ReactNativeTypes';
 
+import * as ReactNativeFeatureFlags from '../../src/private/featureflags/ReactNativeFeatureFlags';
 import PlatformBaseViewConfig from './PlatformBaseViewConfig';
 
 /**
@@ -21,20 +22,24 @@ import PlatformBaseViewConfig from './PlatformBaseViewConfig';
 export function createViewConfig(
   partialViewConfig: PartialViewConfig,
 ): ViewConfig {
+  const baseViewConfig =
+    ReactNativeFeatureFlags.enableSharedPointerEventsBackend()
+      ? require('../../src/private/renderer/events/PointerEventsViewConfig').getPointerEventsBaseViewConfig()
+      : PlatformBaseViewConfig;
   return {
     uiViewClassName: partialViewConfig.uiViewClassName,
     Commands: {},
     bubblingEventTypes: composeIndexers(
-      PlatformBaseViewConfig.bubblingEventTypes,
+      baseViewConfig.bubblingEventTypes,
       partialViewConfig.bubblingEventTypes,
     ),
     directEventTypes: composeIndexers(
-      PlatformBaseViewConfig.directEventTypes,
+      baseViewConfig.directEventTypes,
       partialViewConfig.directEventTypes,
     ),
     // $FlowFixMe[incompatible-type]
     validAttributes: composeIndexers(
-      PlatformBaseViewConfig.validAttributes,
+      baseViewConfig.validAttributes,
       partialViewConfig.validAttributes,
     ),
   };

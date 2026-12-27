@@ -41,21 +41,25 @@ function flatAnimatedNodes(
   nodes: Array<AnimatedNode> = [],
   depth: number = 0,
 ): Array<AnimatedNode> {
-  if (depth >= MAX_DEPTH) {
+  if (typeof value !== 'object' || value === null || depth >= MAX_DEPTH) {
     return nodes;
   }
   if (value instanceof AnimatedNode) {
     nodes.push(value);
   } else if (Array.isArray(value)) {
     for (let ii = 0, length = value.length; ii < length; ii++) {
-      const element = value[ii];
-      flatAnimatedNodes(element, nodes, depth + 1);
+      const element: unknown = value[ii];
+      if (typeof element === 'object' && element !== null) {
+        flatAnimatedNodes(element, nodes, depth + 1);
+      }
     }
   } else if (isPlainObject(value)) {
     const keys = Object.keys(value);
     for (let ii = 0, length = keys.length; ii < length; ii++) {
-      const key = keys[ii];
-      flatAnimatedNodes(value[key], nodes, depth + 1);
+      const element = value[keys[ii]];
+      if (typeof element === 'object' && element !== null) {
+        flatAnimatedNodes(element, nodes, depth + 1);
+      }
     }
   }
   return nodes;
@@ -67,14 +71,16 @@ function mapAnimatedNodes(
   fn: (node: AnimatedNode) => unknown,
   depth: number = 0,
 ): unknown {
-  if (depth >= MAX_DEPTH) {
+  if (typeof value !== 'object' || value === null || depth >= MAX_DEPTH) {
     return value;
   }
 
   if (value instanceof AnimatedNode) {
     return fn(value);
   } else if (Array.isArray(value)) {
-    return value.map(element => mapAnimatedNodes(element, fn, depth + 1));
+    return value.map((element: unknown) =>
+      mapAnimatedNodes(element, fn, depth + 1),
+    );
   } else if (isPlainObject(value)) {
     const result: {[key: string]: unknown} = {};
     const keys = Object.keys(value);
@@ -97,6 +103,9 @@ export default class AnimatedObject extends AnimatedWithChildren {
    * Otherwise, returns `null`.
    */
   static from(value: unknown): ?AnimatedObject {
+    if (typeof value !== 'object' || value === null) {
+      return null;
+    }
     const nodes = flatAnimatedNodes(value);
     if (nodes.length === 0) {
       return null;

@@ -18,16 +18,56 @@ import type Event from '../Event';
 import type {EventInit, EventPhase} from '../Event';
 import type EventTarget from '../EventTarget';
 
-export const COMPOSED_PATH_KEY = Symbol('composedPath');
-export const CURRENT_TARGET_KEY = Symbol('currentTarget');
-export const EVENT_PHASE_KEY = Symbol('eventPhase');
-export const IN_PASSIVE_LISTENER_FLAG_KEY = Symbol('inPassiveListenerFlag');
-export const IS_TRUSTED_KEY = Symbol('isTrusted');
-export const STOP_IMMEDIATE_PROPAGATION_FLAG_KEY = Symbol(
-  'stopPropagationFlag',
-);
-export const STOP_PROPAGATION_FLAG_KEY = Symbol('stopPropagationFlag');
-export const TARGET_KEY = Symbol('target');
+/**
+ * The internal slots of an event.
+ *
+ * They are in one object because a dispatch uses all of them.
+ */
+export type EventSlots = {
+  currentTarget: EventTarget | null,
+  dispatchFlag: boolean,
+  eventPhase: EventPhase,
+  inPassiveListenerFlag: boolean,
+  isTrusted: boolean,
+  stopImmediatePropagationFlag: boolean,
+  stopPropagationFlag: boolean,
+  target: EventTarget | null,
+
+  // Used by the React Native renderer when it knows that only the first targets
+  // on the event path can have a listener. The dispatch leaves out the others.
+  listeningTargetCount: number,
+
+  // Used by the React Native renderer to pass pre-resolved React prop names
+  // ("onPointerUp" / "onPointerUpCapture") through the event to subclasses of
+  // `EventTarget` (i.e. `ReactNativeElement`). This avoids recomputing
+  // `getEventTypePropName(event.type, isCapture)` per ancestor per phase during
+  // dispatch, which is hot. `undefined` if they were not resolved.
+  bubbledPropName: string | null | void,
+  capturedPropName: string | null | void,
+};
+
+export const EVENT_SLOTS_KEY = Symbol('Event[slots]');
+
+export function createEventSlots(): EventSlots {
+  return {
+    currentTarget: null,
+    dispatchFlag: false,
+    eventPhase: 0,
+    inPassiveListenerFlag: false,
+    isTrusted: false,
+    stopImmediatePropagationFlag: false,
+    stopPropagationFlag: false,
+    target: null,
+    listeningTargetCount: Infinity,
+    bubbledPropName: undefined,
+    capturedPropName: undefined,
+  };
+}
+
+export function getEventSlots(event: Event): EventSlots {
+  // $FlowExpectedError[prop-missing] symbol-keyed slot
+  return event[EVENT_SLOTS_KEY];
+}
 
 // For internal construction of events using a custom timestamp (instead of
 // event object creation), for use cases like dispatching events from the host
@@ -38,107 +78,58 @@ export interface EventInitWithTimestamp extends EventInit {
   readonly [key: symbol]: number | void;
 }
 
-// Internal slots used by the React Native renderer to pass pre-resolved
-// React prop names ("onPointerUp" / "onPointerUpCapture") through the event
-// to subclasses of `EventTarget` (i.e. `ReactNativeElement`). This avoids
-// recomputing `getEventTypePropName(event.type, isCapture)` per ancestor per
-// phase during dispatch, which is hot.
-export const BUBBLED_PROP_NAME_KEY = Symbol('bubbledPropName');
-export const CAPTURED_PROP_NAME_KEY = Symbol('capturedPropName');
-
-export function getBubbledPropName(event: Event): string | null | void {
-  return event[BUBBLED_PROP_NAME_KEY];
-}
-
-export function setBubbledPropName(
-  event: Event,
-  propName: string | null,
-): void {
-  event[BUBBLED_PROP_NAME_KEY] = propName;
-}
-
-export function getCapturedPropName(event: Event): string | null | void {
-  return event[CAPTURED_PROP_NAME_KEY];
-}
-
-export function setCapturedPropName(
-  event: Event,
-  propName: string | null,
-): void {
-  event[CAPTURED_PROP_NAME_KEY] = propName;
-}
-
 export function getCurrentTarget(event: Event): EventTarget | null {
-  return event[CURRENT_TARGET_KEY];
+  return getEventSlots(event).currentTarget;
 }
 
 export function setCurrentTarget(
   event: Event,
   currentTarget: EventTarget | null,
 ): void {
-  event[CURRENT_TARGET_KEY] = currentTarget;
-}
-
-export function getComposedPath(event: Event): ReadonlyArray<EventTarget> {
-  return event[COMPOSED_PATH_KEY];
-}
-
-export function setComposedPath(
-  event: Event,
-  composedPath: ReadonlyArray<EventTarget>,
-): void {
-  event[COMPOSED_PATH_KEY] = composedPath;
+  getEventSlots(event).currentTarget = currentTarget;
 }
 
 export function getEventPhase(event: Event): EventPhase {
-  return event[EVENT_PHASE_KEY];
-}
-
-export function setEventPhase(event: Event, eventPhase: EventPhase): void {
-  event[EVENT_PHASE_KEY] = eventPhase;
+  return getEventSlots(event).eventPhase;
 }
 
 export function getInPassiveListenerFlag(event: Event): boolean {
-  return event[IN_PASSIVE_LISTENER_FLAG_KEY];
+  return getEventSlots(event).inPassiveListenerFlag;
 }
 
 export function setInPassiveListenerFlag(event: Event, value: boolean): void {
-  event[IN_PASSIVE_LISTENER_FLAG_KEY] = value;
+  getEventSlots(event).inPassiveListenerFlag = value;
 }
 
 export function getIsTrusted(event: Event): boolean {
-  return event[IS_TRUSTED_KEY];
+  return getEventSlots(event).isTrusted;
 }
 
 export function setIsTrusted(event: Event, isTrusted: boolean): void {
-  event[IS_TRUSTED_KEY] = isTrusted;
-}
-
-export function getStopImmediatePropagationFlag(event: Event): boolean {
-  return event[STOP_IMMEDIATE_PROPAGATION_FLAG_KEY];
+  getEventSlots(event).isTrusted = isTrusted;
 }
 
 export function setStopImmediatePropagationFlag(
   event: Event,
   value: boolean,
 ): void {
-  event[STOP_IMMEDIATE_PROPAGATION_FLAG_KEY] = value;
+  getEventSlots(event).stopImmediatePropagationFlag = value;
 }
 
 export function getStopPropagationFlag(event: Event): boolean {
-  return event[STOP_PROPAGATION_FLAG_KEY];
+  return getEventSlots(event).stopPropagationFlag;
 }
 
 export function setStopPropagationFlag(event: Event, value: boolean): void {
-  event[STOP_PROPAGATION_FLAG_KEY] = value;
+  getEventSlots(event).stopPropagationFlag = value;
 }
 
 export function getTarget(event: Event): EventTarget | null {
-  return event[TARGET_KEY];
+  return getEventSlots(event).target;
 }
 
 export function setTarget(event: Event, target: EventTarget | null): void {
-  event[TARGET_KEY] = target;
+  getEventSlots(event).target = target;
 }
 
 export function setEventInitTimeStamp(

@@ -14,28 +14,19 @@
  */
 
 import type InternalAbortSignal from '../abort-api/AbortSignal';
-import type {EventPhase} from './Event';
+import type {EventSlots} from './internals/EventInternals';
 
 import {setPlatformObject} from '../../webidl/PlatformObjects';
 import setWebInterfaceToStringTag from '../../webidl/setWebInterfaceToStringTag';
+import {addAbortAlgorithm} from '../abort-api/internals/AbortSignalInternals';
 import Event from './Event';
+import {getEventSlots, setIsTrusted} from './internals/EventInternals';
 import {
-  getStopImmediatePropagationFlag,
-  getStopPropagationFlag,
-  setComposedPath,
-  setCurrentTarget,
-  setEventPhase,
-  setInPassiveListenerFlag,
-  setIsTrusted,
-  setStopImmediatePropagationFlag,
-  setStopPropagationFlag,
-  setTarget,
-} from './internals/EventInternals';
-import {
-  EVENT_TARGET_GET_DECLARATIVE_LISTENER_KEY,
   EVENT_TARGET_GET_THE_PARENT_KEY,
+  EVENT_TARGET_LISTENER_ADDED_KEY,
   INTERNAL_DISPATCH_METHOD_KEY,
-  getEventTargetParent,
+  getEventPath,
+  getEventPathNode,
 } from './internals/EventTargetInternals';
 
 export type EventCallback = (event: Event) => void;
@@ -62,12 +53,12 @@ type EventListenerRegistration = {
   removed: boolean,
 };
 
-type ListenersMap = Map<string, Map<EventListener, EventListenerRegistration>>;
+export type ListenersMap = Map<
+  string,
+  Map<EventListener, EventListenerRegistration>,
+>;
 
 export default class EventTarget {
-  [CAPTURING_LISTENERS_KEY]: ?ListenersMap;
-  [BUBBLING_LISTENERS_KEY]: ?ListenersMap;
-
   addEventListener(
     type: string,
     callback: EventListener | null,
@@ -120,15 +111,24 @@ export default class EventTarget {
       return;
     }
 
-    let listenersByType = getListenersForPhase(this, capture);
+    const node = getEventPathNode(this);
+    let listenersByType = capture
+      ? node.capturingListeners
+      : node.bubblingListeners;
     let listeners = listenersByType?.get(processedType);
     if (listeners == null) {
       if (listenersByType == null) {
         listenersByType = new Map();
-        setListenersMap(this, capture, listenersByType);
+        if (capture) {
+          node.capturingListeners = listenersByType;
+        } else {
+          node.bubblingListeners = listenersByType;
+        }
       }
       listeners = new Map();
       listenersByType.set(processedType, listeners);
+      // $FlowExpectedError[prop-missing]
+      this[EVENT_TARGET_LISTENER_ADDED_KEY]?.(processedType);
     } else if (listeners.has(callback)) {
       return;
     }
@@ -140,22 +140,17 @@ export default class EventTarget {
       removed: false,
     };
     listeners.set(callback, listener);
+    addedListenerCount++;
 
     const nonNullListeners = listeners;
 
     if (signal != null) {
-      signal.addEventListener(
-        'abort',
-        () => {
-          listener.removed = true;
-          if (nonNullListeners.get(callback) === listener) {
-            nonNullListeners.delete(callback);
-          }
-        },
-        {
-          once: true,
-        },
-      );
+      addAbortAlgorithm(signal, () => {
+        listener.removed = true;
+        if (nonNullListeners.get(callback) === listener) {
+          nonNullListeners.delete(callback);
+        }
+      });
     }
   }
 
@@ -179,11 +174,16 @@ export default class EventTarget {
     const processedType = String(type);
 
     const capture =
-      typeof optionsOrUseCapture === 'boolean'
-        ? optionsOrUseCapture
-        : Boolean(optionsOrUseCapture.capture);
+      optionsOrUseCapture != null &&
+      (typeof optionsOrUseCapture === 'object' ||
+        typeof optionsOrUseCapture === 'function')
+        ? Boolean(optionsOrUseCapture.capture)
+        : Boolean(optionsOrUseCapture);
 
-    const listenersByType = getListenersForPhase(this, capture);
+    const node = getEventPathNode(this);
+    const listenersByType = capture
+      ? node.capturingListeners
+      : node.bubblingListeners;
     const listeners = listenersByType?.get(processedType);
     if (listeners == null) {
       return;
@@ -203,7 +203,7 @@ export default class EventTarget {
       );
     }
 
-    if (getEventDispatchFlag(event)) {
+    if (getEventSlots(event).dispatchFlag) {
       throw new Error(
         "Failed to execute 'dispatchEvent' on 'EventTarget': The event is already being dispatched.",
       );
@@ -214,25 +214,6 @@ export default class EventTarget {
     dispatch(this, event, false);
 
     return !event.defaultPrevented;
-  }
-
-  /**
-   * This a "protected" method to be overridden by a subclass to provide
-   * an additional event listener extracted from props.
-   *
-   * Called during event dispatch before explicitly registered listeners.
-   * Return a callback to be invoked as an event listener, or null.
-   *
-   * `event.type` is the event type. `isCapture` distinguishes the capture pass
-   * from the bubble pass — it cannot be derived from `event.eventPhase`,
-   * which is `AT_TARGET` during both passes through the target node.
-   */
-  // $FlowFixMe[illegal-key]
-  [EVENT_TARGET_GET_DECLARATIVE_LISTENER_KEY](
-    event: Event,
-    isCapture: boolean,
-  ): EventCallback | null {
-    return null;
   }
 
   /**
@@ -297,11 +278,18 @@ function dispatch(
   event: Event,
   rethrowErrors: boolean,
 ): void {
-  setEventDispatchFlag(event, true);
+  const slots = getEventSlots(event);
+  // React Native-specific fast path: a "direct" event is dispatched only to its
+  // target, as a single AT_TARGET phase, with just the target in the event
+  // path. This skips the O(depth) ancestor walk (and the capture-phase
+  // traversal over every ancestor) that the DOM dispatch algorithm otherwise
+  // performs even for non-bubbling events.
+  let path = event.rnIsDirect
+    ? [getEventPathNode(eventTarget)]
+    : getEventPath(eventTarget, slots.listeningTargetCount);
 
-  const eventPath = getEventPath(eventTarget, event);
-  setComposedPath(event, eventPath);
-  setTarget(event, eventTarget);
+  slots.dispatchFlag = true;
+  slots.target = eventTarget;
 
   // When `rethrowErrors` is set (trusted dispatch of native UI events), collect
   // the first listener error and rethrow it synchronously once the dispatch
@@ -312,44 +300,70 @@ function dispatch(
     ? {hasError: false, error: undefined}
     : null;
 
-  for (let i = eventPath.length - 1; i >= 0; i--) {
-    if (getStopPropagationFlag(event)) {
+  // The loops run for every ancestor of the target, and most of them do not
+  // listen. So they do nothing but look for listeners.
+  const type = event.type;
+  const listenerCountBefore = addedListenerCount;
+
+  const capturedPropName = slots.capturedPropName;
+  for (let i = path.length - 1; i >= 0; i--) {
+    if (slots.stopPropagationFlag) {
       break;
     }
 
-    const target = eventPath[i];
-    setEventPhase(
-      event,
-      target === eventTarget ? Event.AT_TARGET : Event.CAPTURING_PHASE,
-    );
-    invoke(target, event, Event.CAPTURING_PHASE, errorState);
+    const node = path[i];
+    const target = node.target;
+    const getDeclarativeListener = node.getDeclarativeListener;
+    const propListener =
+      getDeclarativeListener === null
+        ? null
+        : getDeclarativeListener(target, event, true, capturedPropName);
+    const listenersByType = node.capturingListeners;
+    const listeners =
+      listenersByType === null ? undefined : listenersByType.get(type);
+    if (propListener !== null || listeners !== undefined) {
+      slots.eventPhase = i === 0 ? AT_TARGET : CAPTURING_PHASE;
+      slots.currentTarget = target;
+      invoke(target, event, slots, true, propListener, listeners, errorState);
+    }
   }
 
-  for (const target of eventPath) {
-    if (getStopPropagationFlag(event)) {
+  // If the event does NOT bubble, we only dispatch the event to the target in
+  // the bubbling phase.
+  const bubbles = event.bubbles;
+  const bubbledPropName = slots.bubbledPropName;
+  for (let i = 0; i === 0 || bubbles; i++) {
+    if (i === path.length && addedListenerCount !== listenerCountBefore) {
+      // A listener added another one, maybe to a target that was left out.
+      path = getEventPath(eventTarget);
+    }
+    if (i >= path.length || slots.stopPropagationFlag) {
       break;
     }
 
-    // If the event does NOT bubble, we only dispatch the event to the
-    // target in the bubbling phase.
-    if (!event.bubbles && target !== eventTarget) {
-      break;
+    const node = path[i];
+    const target = node.target;
+    const getDeclarativeListener = node.getDeclarativeListener;
+    const propListener =
+      getDeclarativeListener === null
+        ? null
+        : getDeclarativeListener(target, event, false, bubbledPropName);
+    const listenersByType = node.bubblingListeners;
+    const listeners =
+      listenersByType === null ? undefined : listenersByType.get(type);
+    if (propListener !== null || listeners !== undefined) {
+      slots.eventPhase = i === 0 ? AT_TARGET : BUBBLING_PHASE;
+      slots.currentTarget = target;
+      invoke(target, event, slots, false, propListener, listeners, errorState);
     }
-
-    setEventPhase(
-      event,
-      target === eventTarget ? Event.AT_TARGET : Event.BUBBLING_PHASE,
-    );
-    invoke(target, event, Event.BUBBLING_PHASE, errorState);
   }
 
-  setEventPhase(event, Event.NONE);
-  setCurrentTarget(event, null);
-  setComposedPath(event, []);
-
-  setEventDispatchFlag(event, false);
-  setStopImmediatePropagationFlag(event, false);
-  setStopPropagationFlag(event, false);
+  slots.eventPhase = NONE;
+  slots.currentTarget = null;
+  slots.dispatchFlag = false;
+  slots.stopImmediatePropagationFlag = false;
+  slots.stopPropagationFlag = false;
+  slots.listeningTargetCount = Infinity;
 
   // Trusted dispatch: surface the first listener error synchronously, after the
   // event has been fully cleaned up.
@@ -359,61 +373,18 @@ function dispatch(
 }
 
 /**
- * Builds the event path for an event about to be dispatched in this target
- * (see https://dom.spec.whatwg.org/#event-path).
- *
- * The return value is also set as `composedPath` for the event.
- */
-function getEventPath(
-  eventTarget: EventTarget,
-  event: Event,
-): ReadonlyArray<EventTarget> {
-  // React Native-specific fast path: a "direct" event is dispatched only to its
-  // target, as a single AT_TARGET phase, with just the target in the event
-  // path. This skips the O(depth) ancestor walk (and the capture-phase
-  // traversal over every ancestor) that the DOM dispatch algorithm otherwise
-  // performs even for non-bubbling events.
-  if (event.rnIsDirect) {
-    return [eventTarget];
-  }
-
-  const path = [];
-  let target: EventTarget | null = eventTarget;
-
-  while (target != null) {
-    path.push(target);
-    target = getEventTargetParent(target);
-  }
-
-  return path;
-}
-
-/**
  * Implements the event listener invoke concept
  * (see https://dom.spec.whatwg.org/#concept-event-listener-invoke).
  */
 function invoke(
   eventTarget: EventTarget,
   event: Event,
-  eventPhase: EventPhase,
+  slots: EventSlots,
+  isCapture: boolean,
+  propListener: EventCallback | null,
+  maybeListeners: Map<EventListener, EventListenerRegistration> | void,
   errorState: ListenerErrorState | null,
-) {
-  const isCapture = eventPhase === Event.CAPTURING_PHASE;
-
-  setCurrentTarget(event, eventTarget);
-
-  // Resolve the prop-based listener. Pass the event so subclasses can read
-  // its `type` and any pre-resolved internal slots; pass `isCapture`
-  // separately because it can't be derived from `event.eventPhase` (which
-  // is `AT_TARGET` during both passes through the target node).
-  // $FlowExpectedError[prop-missing]
-  const propListener: EventCallback | null = eventTarget[
-    EVENT_TARGET_GET_DECLARATIVE_LISTENER_KEY
-  ](event, isCapture);
-
-  const listenersByType = getListenersForPhase(eventTarget, isCapture);
-  const maybeListeners = listenersByType?.get(event.type);
-
+): void {
   // Fast path: only a prop listener (no `addEventListener` listeners).
   // This is the overwhelmingly common case for React-driven dispatch.
   if (maybeListeners == null) {
@@ -444,12 +415,13 @@ function invoke(
   for (const registration of maybeListeners.values()) {
     listeners.push(registration);
   }
-  invokeListeners(eventTarget, event, listeners, isCapture, errorState);
+  invokeListeners(eventTarget, event, slots, listeners, isCapture, errorState);
 }
 
 function invokeListeners(
   eventTarget: EventTarget,
   event: Event,
+  slots: EventSlots,
   listeners: Array<EventListenerRegistration>,
   isCapture: boolean,
   errorState: ListenerErrorState | null,
@@ -464,7 +436,7 @@ function invokeListeners(
     }
 
     if (listener.passive) {
-      setInPassiveListenerFlag(event, true);
+      slots.inPassiveListenerFlag = true;
     }
 
     const currentEvent = global.event;
@@ -483,52 +455,25 @@ function invokeListeners(
     }
 
     if (listener.passive) {
-      setInPassiveListenerFlag(event, false);
+      slots.inPassiveListenerFlag = false;
     }
 
     global.event = currentEvent;
 
-    if (getStopImmediatePropagationFlag(event)) {
+    if (slots.stopImmediatePropagationFlag) {
       break;
     }
   }
 }
 
-const CAPTURING_LISTENERS_KEY = Symbol('capturingListeners');
-const BUBBLING_LISTENERS_KEY = Symbol('bubblingListeners');
+// The values of `Event.eventPhase`.
+const NONE = 0;
+const CAPTURING_PHASE = 1;
+const AT_TARGET = 2;
+const BUBBLING_PHASE = 3;
 
-function getListenersForPhase(
-  eventTarget: EventTarget,
-  isCapture: boolean,
-): ?ListenersMap {
-  return isCapture
-    ? eventTarget[CAPTURING_LISTENERS_KEY]
-    : eventTarget[BUBBLING_LISTENERS_KEY];
-}
-
-function setListenersMap(
-  eventTarget: EventTarget,
-  isCapture: boolean,
-  listenersMap: ListenersMap,
-): void {
-  if (isCapture) {
-    eventTarget[CAPTURING_LISTENERS_KEY] = listenersMap;
-  } else {
-    eventTarget[BUBBLING_LISTENERS_KEY] = listenersMap;
-  }
-}
-
-const EVENT_DISPATCH_FLAG = Symbol('Event.dispatch');
-
-function getEventDispatchFlag(event: Event): boolean | void {
-  // $FlowExpectedError[prop-missing]
-  return event[EVENT_DISPATCH_FLAG];
-}
-
-function setEventDispatchFlag(event: Event, value: boolean): void {
-  // $FlowExpectedError[prop-missing]
-  event[EVENT_DISPATCH_FLAG] = value;
-}
+// How many listeners were ever added to a target.
+let addedListenerCount = 0;
 
 type ListenerErrorState = {hasError: boolean, error: unknown};
 

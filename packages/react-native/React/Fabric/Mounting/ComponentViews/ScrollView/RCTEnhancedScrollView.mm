@@ -9,6 +9,8 @@
 #import <React/RCTUtils.h>
 #import <react/utils/FloatComparison.h>
 
+#import "RCTPointerSampler.h"
+
 @interface RCTEnhancedScrollView () <UIScrollViewDelegate>
 @end
 
@@ -236,6 +238,14 @@
 
   return [super touchesShouldCancelInContentView:view];
 }
+
+#if !TARGET_OS_TV
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer
+{
+  return [super gestureRecognizerShouldBegin:gestureRecognizer] &&
+      [RCTPointerSampler canGestureRecognizer:gestureRecognizer beginInScrollView:self];
+}
+#endif
 
 #pragma mark - RCTGenericDelegateSplitter
 
