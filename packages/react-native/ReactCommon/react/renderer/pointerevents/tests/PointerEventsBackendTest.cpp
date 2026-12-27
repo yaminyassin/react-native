@@ -732,6 +732,21 @@ TEST_F(PointerEventsBackendTest, waitsForTheNextSampleWhenACaptureHasEnded) {
 }
 
 /*
+ * The backend remembers what the last samples were about.
+ */
+TEST_F(PointerEventsBackendTest, doesNotKeepARemovedNodeAlive) {
+  startSurface({0, 0});
+  submit(makeSample(1, 1, "touch"));
+  submit(makeSample(1, 1, "touch"));
+  submit(makeSample(1, 0, "touch"));
+  hearEvents();
+  auto node = std::weak_ptr(families_[1]);
+  remove(1);
+  families_[1] = nullptr;
+  EXPECT_TRUE(node.expired());
+}
+
+/*
  * A platform cancels a pointer because something else uses it. So it can say
  * anything about what is under it.
  */

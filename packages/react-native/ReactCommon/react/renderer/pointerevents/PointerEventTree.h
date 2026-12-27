@@ -15,6 +15,7 @@
 #include <react/renderer/graphics/Point.h>
 #include <react/renderer/graphics/Transform.h>
 
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -44,13 +45,28 @@ Point applyInverseTransform(Point point, const Transform &transform);
 Point getOffsetPoint(const UIManager &uiManager, const ShadowNodeFamily &node, Point clientPoint);
 
 /*
+ * An area without its border, in the coordinate system of a node.
+ */
+struct PointerArea {
+  Point start{.x = -std::numeric_limits<Float>::infinity(), .y = -std::numeric_limits<Float>::infinity()};
+  Point end{.x = std::numeric_limits<Float>::infinity(), .y = std::numeric_limits<Float>::infinity()};
+};
+
+struct DeepestNode {
+  std::shared_ptr<const ShadowNodeFamily> node;
+
+  /* Where in the node of the platform this is the deepest one. */
+  PointerArea area;
+};
+
+/*
  * The deepest node under a point. A platform knows only nodes that have a native
  * view. A view that draws nothing has none: it is flattened into the one around
  * it, which is what the platform finds.
  *
  * `point` is relative to the border box of the node that the platform found.
  */
-std::shared_ptr<const ShadowNodeFamily>
+DeepestNode
 findDeepestNode(const UIManager &uiManager, const std::shared_ptr<const ShadowNodeFamily> &platformNode, Point point);
 
 /*

@@ -156,6 +156,9 @@ does as little as possible:
   still end the capture (`needsTarget()`). When something else ends it, like a
   timer, a move without a target is left out, and the next sample says where the
   pointer is.
+- The backend remembers where the flattened views are in the view of the
+  platform, and whether JavaScript listens to the moves of a node. It looks at
+  the tree again when the tree or the listeners change.
 - An event tells JavaScript how many of its targets can have a listener. The
   others are not visited.
 - Each `Animated.event()` with the native driver renders its animation when it
