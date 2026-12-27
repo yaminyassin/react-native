@@ -4,7 +4,7 @@
  * This source code is licensed under the MIT license found in the
  * LICENSE file in the root directory of this source tree.
  *
- * @generated SignedSource<<c0b00d33d04c11af28120378240da2b9>>
+ * @generated SignedSource<<f9fa670036222a336d5ab302dbfd137c>>
  */
 
 /**
@@ -85,6 +85,7 @@ class ReactNativeFeatureFlagsProvider {
   virtual bool enablePreparedTextLayout() = 0;
   virtual bool enablePropsUpdateReconciliationAndroid() = 0;
   virtual bool enableResizeObserverByDefault() = 0;
+  virtual bool enableSharedPointerEventsBackend() = 0;
   virtual bool enableSwiftUIBasedFilters() = 0;
   virtual bool enableTimerSleepAndroid() = 0;
   virtual bool enableViewCulling() = 0;
