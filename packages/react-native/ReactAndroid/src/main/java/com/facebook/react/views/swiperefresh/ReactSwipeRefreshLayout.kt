@@ -29,6 +29,12 @@ public open class ReactSwipeRefreshLayout(reactContext: ReactContext) :
   private var intercepted: Boolean = false
   private var nativeGestureStarted: Boolean = false
 
+  /**
+   * Whether `touchAction` keeps the current touch from refreshing. This view ignores
+   * [requestDisallowInterceptTouchEvent], because a view that scrolls in it always calls that.
+   */
+  internal var isRefreshDisallowed: Boolean = false
+
   override var hasChildPressedStateDelay: Boolean? = null
 
   init {
@@ -101,6 +107,12 @@ public open class ReactSwipeRefreshLayout(reactContext: ReactContext) :
   }
 
   public override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+    if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+      isRefreshDisallowed = false
+    }
+    if (isRefreshDisallowed) {
+      return false
+    }
     if (shouldInterceptTouchEvent(ev) && super.onInterceptTouchEvent(ev)) {
       NativeGestureUtil.notifyNativeGestureStarted(this, ev)
       nativeGestureStarted = true
@@ -119,6 +131,9 @@ public open class ReactSwipeRefreshLayout(reactContext: ReactContext) :
     if (ev.actionMasked == MotionEvent.ACTION_UP && nativeGestureStarted) {
       NativeGestureUtil.notifyNativeGestureEnded(this, ev)
       nativeGestureStarted = false
+    }
+    if (isRefreshDisallowed && ev.actionMasked == MotionEvent.ACTION_MOVE) {
+      return true
     }
     return super.onTouchEvent(ev)
   }

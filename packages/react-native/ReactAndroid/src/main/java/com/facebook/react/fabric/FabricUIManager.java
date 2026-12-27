@@ -20,6 +20,7 @@ import static com.facebook.react.uimanager.UIManagerHelper.PADDING_TOP_INDEX;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
+import android.content.pm.PackageManager;
 import android.content.res.AssetManager;
 import android.graphics.Point;
 import android.os.SystemClock;
@@ -273,7 +274,13 @@ public class FabricUIManager
     mMountItemDispatcher =
         new MountItemDispatcher(mMountingManager, new MountItemDispatchListener());
     mPendingSynchronousProps = new PendingSynchronousProps(mMountItemDispatcher);
-    mEventDispatcher = new FabricEventDispatcher(reactContext, new FabricEventEmitter(this));
+    mEventDispatcher =
+        new FabricEventDispatcher(
+            reactContext,
+            new FabricEventEmitter(this),
+            ReactNativeFeatureFlags.enableSharedPointerEventsBackend()
+                ? new PointerSampler(() -> mBinding, mMountingManager::getEventEmitter)
+                : null);
     mBatchEventDispatchedListener = batchEventDispatchedListener;
     mReactApplicationContext.addLifecycleEventListener(this);
 
@@ -1243,6 +1250,24 @@ public class FabricUIManager
 
   void setBinding(FabricUIManagerBinding binding) {
     mBinding = binding;
+  }
+
+  /**
+   * The value of {@code navigator.maxTouchPoints}. Android only guarantees a minimum for each class
+   * of touch screens. Called by {@code FabricUIManagerBinding.cpp}.
+   */
+  @SuppressWarnings("unused")
+  @AnyThread
+  @ThreadConfined(ANY)
+  private int getMaxTouchPoints() {
+    PackageManager packageManager = mReactApplicationContext.getPackageManager();
+    if (packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH_JAZZHAND)) {
+      return 5;
+    }
+    if (packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN_MULTITOUCH)) {
+      return 2;
+    }
+    return packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN) ? 1 : 0;
   }
 
   /**

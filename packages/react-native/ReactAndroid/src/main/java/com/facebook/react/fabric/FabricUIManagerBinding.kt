@@ -14,11 +14,12 @@ import com.facebook.react.bridge.NativeMap
 import com.facebook.react.bridge.RuntimeExecutor
 import com.facebook.react.bridge.RuntimeScheduler
 import com.facebook.react.fabric.events.EventBeatManager
+import com.facebook.react.fabric.events.EventEmitterWrapper
 import com.facebook.react.uimanager.PixelUtil.getDisplayMetricDensity
 
 @DoNotStripAny
 @SuppressLint("MissingNativeLoadLibrary")
-internal class FabricUIManagerBinding : HybridClassBase() {
+internal class FabricUIManagerBinding : HybridClassBase(), PointerSampleReceiver {
   init {
     initHybrid()
   }
@@ -88,6 +89,31 @@ internal class FabricUIManagerBinding : HybridClassBase() {
   external fun pullAndExecuteTransaction(surfaceId: Int)
 
   external fun mergeReactRevision(surfaceId: Int)
+
+  external override fun handlePointerSample(
+      surfaceId: Int,
+      target: EventEmitterWrapper?,
+      targetX: Float,
+      targetY: Float,
+      isInSurface: Boolean,
+      isTargetKnown: Boolean,
+      isDirect: Boolean,
+      canHover: Boolean,
+      isCancelled: Boolean,
+      pointerId: Int,
+      pointerType: Int,
+      buttons: Int,
+      metaState: Int,
+      readings: DoubleArray,
+      readingCount: Int,
+  ): Boolean
+
+  external override fun canPan(
+      pointerId: Int,
+      viewTag: Int,
+      distanceX: Float,
+      distanceY: Float,
+  ): Boolean
 
   fun register(
       runtimeExecutor: RuntimeExecutor,

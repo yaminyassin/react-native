@@ -22,7 +22,6 @@ import com.facebook.react.ReactRootView
 import com.facebook.react.bridge.ReactContext
 import com.facebook.react.common.annotations.FrameworkAPI
 import com.facebook.react.common.annotations.UnstableReactNativeAPI
-import com.facebook.react.config.ReactFeatureFlags
 import com.facebook.react.internal.featureflags.ReactNativeFeatureFlags
 import com.facebook.react.uimanager.IllegalViewOperationException
 import com.facebook.react.uimanager.JSKeyDispatcher
@@ -70,7 +69,7 @@ public class ReactSurfaceView(context: Context?, internal val surface: ReactSurf
     }
 
   init {
-    if (ReactFeatureFlags.dispatchPointerEvents) {
+    if (JSPointerDispatcher.isEnabled()) {
       jsPointerDispatcher = JSPointerDispatcher(this)
     }
     if (ReactNativeFeatureFlags.enableKeyEvents()) {
@@ -180,7 +179,7 @@ public class ReactSurfaceView(context: Context?, internal val surface: ReactSurf
 
   override fun dispatchJSPointerEvent(event: MotionEvent, isCapture: Boolean) {
     if (jsPointerDispatcher == null) {
-      if (!ReactFeatureFlags.dispatchPointerEvents) {
+      if (!JSPointerDispatcher.isEnabled()) {
         return
       }
       FLog.w(TAG, "Unable to dispatch pointer events to JS before the dispatcher is available")

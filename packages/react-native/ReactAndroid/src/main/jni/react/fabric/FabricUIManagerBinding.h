@@ -22,6 +22,7 @@
 #include <react/renderer/uimanager/primitives.h>
 
 #include "AndroidAnimationChoreographer.h"
+#include "EventEmitterWrapper.h"
 #include "JFabricUIManager.h"
 #include "SurfaceHandlerBinding.h"
 
@@ -140,6 +141,25 @@ class FabricUIManagerBinding : public jni::HybridClass<FabricUIManagerBinding>,
   jint findNextFocusableElement(jint parentTag, jint focusedTag, jint direction);
 
   jintArray getRelativeAncestorList(jint rootTag, jint childTag);
+
+  jboolean handlePointerSample(
+      jint surfaceId,
+      jni::alias_ref<EventEmitterWrapper::jhybridobject> target,
+      jfloat targetX,
+      jfloat targetY,
+      jboolean isInSurface,
+      jboolean isTargetKnown,
+      jboolean isDirect,
+      jboolean canHover,
+      jboolean isCancelled,
+      jint pointerId,
+      jint pointerType,
+      jint buttons,
+      jint metaState,
+      jni::alias_ref<jdoubleArray> readings,
+      jint readingCount);
+
+  jboolean canPan(jint pointerId, jint viewTag, jfloat distanceX, jfloat distanceY);
 
   void uninstallFabricUIManager();
 

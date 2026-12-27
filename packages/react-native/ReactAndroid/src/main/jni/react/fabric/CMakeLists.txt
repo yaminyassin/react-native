@@ -42,6 +42,7 @@ target_link_libraries(
         react_renderer_imagemanager
         react_renderer_mapbuffer
         react_renderer_mounting
+        react_renderer_pointerevents
         react_renderer_runtimescheduler
         react_renderer_scheduler
         react_renderer_telemetry

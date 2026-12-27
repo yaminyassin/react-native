@@ -33,6 +33,8 @@ private const val TAG = "FabricEventDispatcher"
 internal class FabricEventDispatcher(
     private val reactContext: ReactApplicationContext,
     private val eventEmitter: RCTModernEventEmitter,
+    /** Handles the input of the root views when the shared pointer events backend is enabled. */
+    val pointerInputHandler: PointerInputHandler? = null,
 ) : EventDispatcher, LifecycleEventListener {
   private val listeners = CopyOnWriteArrayList<EventDispatcherListener>()
   private val postEventDispatchListeners = CopyOnWriteArrayList<BatchEventDispatchedListener>()
@@ -121,6 +123,7 @@ internal class FabricEventDispatcher(
 
   override fun onHostPause() {
     cancelDispatchOfBatchedEvents()
+    pointerInputHandler?.cancelPresses()
   }
 
   override fun onHostDestroy() {

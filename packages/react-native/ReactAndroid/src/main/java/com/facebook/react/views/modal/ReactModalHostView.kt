@@ -44,7 +44,6 @@ import com.facebook.react.bridge.WritableNativeMap
 import com.facebook.react.common.annotations.UnstableReactNativeAPI
 import com.facebook.react.common.annotations.VisibleForTesting
 import com.facebook.react.common.build.ReactBuildConfig
-import com.facebook.react.config.ReactFeatureFlags
 import com.facebook.react.uimanager.JSPointerDispatcher
 import com.facebook.react.uimanager.JSTouchDispatcher
 import com.facebook.react.uimanager.PixelUtil.pxToDp
@@ -706,7 +705,7 @@ public class ReactModalHostView(context: ThemedReactContext) :
       get() = context as ThemedReactContext
 
     init {
-      if (ReactFeatureFlags.dispatchPointerEvents) {
+      if (JSPointerDispatcher.isEnabled()) {
         jSPointerDispatcher = JSPointerDispatcher(this)
       }
     }

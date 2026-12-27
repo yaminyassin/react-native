@@ -14,12 +14,16 @@ import android.view.ViewGroup
 import com.facebook.common.logging.FLog
 import com.facebook.infer.annotation.Assertions
 import com.facebook.react.common.ReactConstants
+import com.facebook.react.config.ReactFeatureFlags
+import com.facebook.react.internal.featureflags.ReactNativeFeatureFlags
 import com.facebook.react.uimanager.TouchTargetHelper.ViewTarget
 import com.facebook.react.uimanager.events.EventDispatcher
+import com.facebook.react.uimanager.events.FabricEventDispatcher
 import com.facebook.react.uimanager.events.PointerEvent
 import com.facebook.react.uimanager.events.PointerEvent.PointerEventState
 import com.facebook.react.uimanager.events.PointerEventHelper
 import com.facebook.react.uimanager.events.PointerEventHelper.EVENT
+import com.facebook.react.uimanager.events.PointerInputHandler
 
 /**
  * JSPointerDispatcher handles dispatching pointer events to JS from RootViews. If you implement
@@ -44,6 +48,12 @@ public class JSPointerDispatcher(private val rootViewGroup: ViewGroup) {
       motionEvent: MotionEvent,
       eventDispatcher: EventDispatcher,
   ) {
+    val inputHandler = getPointerInputHandler(eventDispatcher)
+    if (inputHandler != null) {
+      childView?.let { inputHandler.handleNativeGesture(rootViewGroup, it, motionEvent) }
+      return
+    }
+
     if (childHandlingNativeGesture != UNSET_CHILD_VIEW_ID || childView == null) {
       // This means we previously had another child start handling this native gesture and now a
       // different native parent of that child has decided to intercept the touch stream and handle
@@ -282,6 +292,12 @@ public class JSPointerDispatcher(private val rootViewGroup: ViewGroup) {
       eventDispatcher: EventDispatcher,
       isCapture: Boolean,
   ) {
+    val inputHandler = getPointerInputHandler(eventDispatcher)
+    if (inputHandler != null) {
+      inputHandler.handleMotionEvent(rootViewGroup, motionEvent, isCapture)
+      return
+    }
+
     // Don't fire any pointer events if child view is handling native gesture
     if (childHandlingNativeGesture != UNSET_CHILD_VIEW_ID) {
       return
@@ -671,7 +687,7 @@ public class JSPointerDispatcher(private val rootViewGroup: ViewGroup) {
     )
   }
 
-  private companion object {
+  internal companion object {
     private const val UNSELECTED_VIEW_TAG = -1
     private const val UNSET_POINTER_ID = -1
     private const val UNSET_CHILD_VIEW_ID = -1
@@ -680,6 +696,19 @@ public class JSPointerDispatcher(private val rootViewGroup: ViewGroup) {
 
     private val rootScreenCoords = intArrayOf(0, 0)
     private val childCoords = Rect(0, 0, 1, 1)
+
+    /** Whether root views handle pointer events. */
+    @Suppress("DEPRECATION")
+    @JvmName("isEnabled") // This is needed because this method is accessed by Java
+    internal fun isEnabled(): Boolean =
+        ReactFeatureFlags.dispatchPointerEvents ||
+            ReactNativeFeatureFlags.enableSharedPointerEventsBackend()
+
+    /**
+     * Returns what takes the place of this class when the shared pointer events backend is enabled.
+     */
+    private fun getPointerInputHandler(eventDispatcher: EventDispatcher): PointerInputHandler? =
+        (eventDispatcher as? FabricEventDispatcher)?.pointerInputHandler
 
     // returns the section of the hit path shared by both lists, or an empty list if there's no such
     // section

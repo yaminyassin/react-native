@@ -80,20 +80,32 @@ public object TouchTargetHelper {
       viewCoords: FloatArray,
       nativeViewTag: IntArray?,
   ): Int {
-    UiThreadUtil.assertOnUiThread()
     var targetTag = viewGroup.id
+    val reactTargetView =
+        findClosestReactAncestor(findTargetView(eventX, eventY, viewGroup, viewCoords))
+    if (reactTargetView != null) {
+      nativeViewTag?.let { nativeViewTag[0] = reactTargetView.id }
+      targetTag = getTouchTargetForView(reactTargetView, viewCoords[0], viewCoords[1])
+    }
+    return targetTag
+  }
+
+  /**
+   * Find the touch event target view, which is not always a react view.
+   *
+   * @param viewCoords an out parameter that will return the X,Y value in the target view
+   */
+  internal fun findTargetView(
+      eventX: Float,
+      eventY: Float,
+      viewGroup: ViewGroup,
+      viewCoords: FloatArray,
+  ): View? {
+    UiThreadUtil.assertOnUiThread()
     // Store eventCoords in array so that they are modified to be relative to the targetView found.
     viewCoords[0] = eventX
     viewCoords[1] = eventY
-    val nativeTargetView = findTouchTargetViewWithPointerEvents(viewCoords, viewGroup)
-    if (nativeTargetView != null) {
-      val reactTargetView = findClosestReactAncestor(nativeTargetView)
-      if (reactTargetView != null) {
-        nativeViewTag?.let { nativeViewTag[0] = reactTargetView.id }
-        targetTag = getTouchTargetForView(reactTargetView, viewCoords[0], viewCoords[1])
-      }
-    }
-    return targetTag
+    return findTouchTargetViewWithPointerEvents(viewCoords, viewGroup)
   }
 
   /**
@@ -207,6 +219,12 @@ public object TouchTargetHelper {
         val child = viewGroup.getChildAt(i)
         // A child Android would not dispatch to (ViewGroup.canViewReceivePointerEvents).
         if (child.visibility != View.VISIBLE && child.animation == null) {
+          continue
+        }
+        if (
+            child.parent !== viewGroup && ReactNativeFeatureFlags.enableSharedPointerEventsBackend()
+        ) {
+          // The content of a modal is in a window of its own, which gets events of its own.
           continue
         }
         val childPoint = tempPoint
@@ -436,7 +454,8 @@ public object TouchTargetHelper {
     }
   }
 
-  private fun getTouchTargetForView(targetView: View, viewX: Float, viewY: Float): Int =
+  /** Returns the react tag at a point of a view, because some views draw more than one node. */
+  internal fun getTouchTargetForView(targetView: View, viewX: Float, viewY: Float): Int =
       if (targetView is ReactCompoundView) {
         // Use coordinates relative to the view, which have been already computed by
         // [findTouchTargetView].
