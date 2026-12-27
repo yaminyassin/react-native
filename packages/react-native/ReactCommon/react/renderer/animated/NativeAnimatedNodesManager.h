@@ -153,6 +153,12 @@ class NativeAnimatedNodesManager : public std::enable_shared_from_this<NativeAni
 
   void removeAnimatedEventFromView(Tag viewTag, const std::string &eventName, Tag animatedValueTag) noexcept;
 
+  /*
+   * Whether an event of some view drives an animation. Always false on a thread
+   * whose events are ignored.
+   */
+  bool hasEventDrivers(const std::string &eventName) const noexcept;
+
   std::shared_ptr<EventEmitterListener> getEventEmitterListener() noexcept
   {
     return ensureEventEmitterListener();

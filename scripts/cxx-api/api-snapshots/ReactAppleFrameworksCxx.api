@@ -5073,6 +5073,7 @@ class facebook::react::NativeAnimatedNodesManager : public std::enable_shared_fr
   public NativeAnimatedNodesManager(facebook::react::NativeAnimatedNodesManager::DirectManipulationCallback&& directManipulationCallback, facebook::react::NativeAnimatedNodesManager::FabricCommitCallback&& fabricCommitCallback, facebook::react::NativeAnimatedNodesManager::ResolvePlatformColor&& resolvePlatformColor, facebook::react::NativeAnimatedNodesManager::StartOnRenderCallback&& startOnRenderCallback = nullptr, facebook::react::NativeAnimatedNodesManager::StopOnRenderCallback&& stopOnRenderCallback = nullptr, facebook::react::NativeAnimatedNodesManager::FrameRateListenerCallback&& frameRateListenerCallback = nullptr) noexcept;
   public NativeAnimatedNodesManager(std::shared_ptr<facebook::react::UIManagerAnimationBackend> animationBackend) noexcept;
   public bool commitProps();
+  public bool hasEventDrivers(const std::string& eventName) const noexcept;
   public bool hasManagedProps() const noexcept;
   public bool isOnRenderThread() const noexcept;
   public bool useSharedAnimatedBackend() const noexcept;
@@ -10140,6 +10141,7 @@ class facebook::react::AsyncPromise {
 template <typename... TArgs>
 class facebook::react::EventListenerContainerT {
   public bool willDispatchEvent(TArgs... args);
+  public size_t size() const;
   public void addListener(std::shared_ptr<const facebook::react::EventListenerT<TArgs...>> listener);
   public void removeListener(const std::shared_ptr<const facebook::react::EventListenerT<TArgs...>>& listener);
 }

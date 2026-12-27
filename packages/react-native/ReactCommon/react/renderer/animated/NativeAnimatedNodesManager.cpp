@@ -34,6 +34,7 @@
 #include <react/renderer/animated/nodes/TransformAnimatedNode.h>
 #include <react/renderer/animated/nodes/ValueAnimatedNode.h>
 #include <react/renderer/core/EventEmitter.h>
+#include <algorithm>
 
 namespace facebook::react {
 
@@ -485,6 +486,17 @@ void NativeAnimatedNodesManager::removeAnimatedEventFromView(
       return it->getAnimatedNodeTag() == animatedValueTag;
     });
   }
+}
+
+bool NativeAnimatedNodesManager::hasEventDrivers(
+    const std::string& eventName) const noexcept {
+  if (!isOnRenderThread_ || eventDrivers_.empty()) {
+    return false;
+  }
+  const auto name = EventEmitter::normalizeEventType(eventName);
+  return std::ranges::any_of(eventDrivers_, [&](const auto& item) {
+    return item.first.eventName == name && !item.second.empty();
+  });
 }
 
 void NativeAnimatedNodesManager::handleAnimatedEvent(
