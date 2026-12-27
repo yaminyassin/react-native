@@ -51,6 +51,24 @@ class MountItemDispatcherTest {
     assertThat(dispatchListener.didDispatchCount).isEqualTo(1)
   }
 
+  @Test
+  fun hasUnmountedItems_isTrueUntilTheDispatchEnds() {
+    dispatcher.addPreAllocateMountItem(RecordingMountItem())
+    assertThat(dispatcher.hasUnmountedItems()).isFalse()
+
+    var hasUnmountedItemsDuringDispatch = false
+    dispatcher.addMountItem(
+        RecordingMountItem(
+            onExecute = { hasUnmountedItemsDuringDispatch = dispatcher.hasUnmountedItems() }
+        )
+    )
+    assertThat(dispatcher.hasUnmountedItems()).isTrue()
+
+    dispatcher.tryDispatchMountItems()
+    assertThat(hasUnmountedItemsDuringDispatch).isTrue()
+    assertThat(dispatcher.hasUnmountedItems()).isFalse()
+  }
+
   /**
    * Regression test for synchronous (`unstable_Immediate`) state updates on Android. When a mount
    * item's execution synchronously updates shadow node state, it can enqueue new mount items and

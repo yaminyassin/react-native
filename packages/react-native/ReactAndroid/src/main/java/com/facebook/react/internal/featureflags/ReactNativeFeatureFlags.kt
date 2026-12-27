@@ -4,7 +4,7 @@
  * This source code is licensed under the MIT license found in the
  * LICENSE file in the root directory of this source tree.
  *
- * @generated SignedSource<<f5bc17acbc423a770ffcff24f5069454>>
+ * @generated SignedSource<<2c1409406ebbce24395af19bf0ec6cbf>>
  */
 
 /**
@@ -251,6 +251,12 @@ public object ReactNativeFeatureFlags {
    */
   @JvmStatic
   public fun enableImageTransparentTintColor(): Boolean = accessor.enableImageTransparentTintColor()
+
+  /**
+   * Send the events of a commit on Android (`onLayout`) as soon as the commit is mounted and JavaScript has nothing else to do, instead of with the next frame.
+   */
+  @JvmStatic
+  public fun enableImmediateLayoutEventBeatAndroid(): Boolean = accessor.enableImmediateLayoutEventBeatAndroid()
 
   /**
    * Dispatches state updates for content offset changes synchronously on the main thread.

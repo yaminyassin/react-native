@@ -4,7 +4,7 @@
  * This source code is licensed under the MIT license found in the
  * LICENSE file in the root directory of this source tree.
  *
- * @generated SignedSource<<fe48ce9adcd4762a4be791af67d86007>>
+ * @generated SignedSource<<293cf3c7e7a00189efa4f3aba1235195>>
  */
 
 /**
@@ -61,6 +61,7 @@ internal class ReactNativeFeatureFlagsLocalAccessor : ReactNativeFeatureFlagsAcc
   private var enableImagePrefetchingAndroidCache: Boolean? = null
   private var enableImagePrepareForDisplayIOSCache: Boolean? = null
   private var enableImageTransparentTintColorCache: Boolean? = null
+  private var enableImmediateLayoutEventBeatAndroidCache: Boolean? = null
   private var enableImmediateUpdateModeForContentOffsetChangesCache: Boolean? = null
   private var enableImmediateUpdateModeForScrollContentViewCache: Boolean? = null
   private var enableImperativeEventsCache: Boolean? = null
@@ -502,6 +503,16 @@ internal class ReactNativeFeatureFlagsLocalAccessor : ReactNativeFeatureFlagsAcc
       cached = currentProvider.enableImageTransparentTintColor()
       accessedFeatureFlags.add("enableImageTransparentTintColor")
       enableImageTransparentTintColorCache = cached
+    }
+    return cached
+  }
+
+  override fun enableImmediateLayoutEventBeatAndroid(): Boolean {
+    var cached = enableImmediateLayoutEventBeatAndroidCache
+    if (cached == null) {
+      cached = currentProvider.enableImmediateLayoutEventBeatAndroid()
+      accessedFeatureFlags.add("enableImmediateLayoutEventBeatAndroid")
+      enableImmediateLayoutEventBeatAndroidCache = cached
     }
     return cached
   }

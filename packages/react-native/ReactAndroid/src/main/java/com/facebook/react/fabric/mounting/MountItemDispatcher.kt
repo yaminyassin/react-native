@@ -46,6 +46,21 @@ internal class MountItemDispatcher(
           !preMountItems.isEmpty() ||
           hasAttachedSurfaceIdsToPull()
 
+  /**
+   * @return true if something is queued or being mounted right now that has to be mounted before
+   *   events are sent. Pre-mount items and view commands that are tried again are not: they can
+   *   wait for the next frame.
+   */
+  fun hasUnmountedItems(): Boolean =
+      !mountItems.isEmpty() ||
+          viewCommandMountItems.any { it.getRetries() == 0 } ||
+          hasAttachedSurfaceIdsToPull() ||
+          // Has to be read last: a dispatch sets it before it takes the items out of the queues.
+          inDispatch
+
+  /** @return true if view commands are queued, including those that are tried again. */
+  fun hasViewCommands(): Boolean = !viewCommandMountItems.isEmpty()
+
   /** Pull model: @return true if any surface has a transaction waiting to be pulled. */
   fun hasSurfaceIdsToPull(): Boolean = surfaceIdsToPull.isNotEmpty()
 
@@ -57,7 +72,7 @@ internal class MountItemDispatcher(
     }
   }
 
-  private var inDispatch: Boolean = false
+  @Volatile private var inDispatch: Boolean = false
   private var followUpDispatchRequired: Boolean = false
   var batchedExecutionTime: Long = 0L
     private set
