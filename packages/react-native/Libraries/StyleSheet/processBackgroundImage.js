@@ -1169,7 +1169,7 @@ function getPositionFromCSSValue(position: string) {
 
 function splitGradients(input: string) {
   const result = [];
-  let current = '';
+  let start = 0;
   let depth = 0;
   // Like the native tokenizer, parentheses and commas in a quoted string are text.
   let quote: ?string = null;
@@ -1188,16 +1188,14 @@ function splitGradients(input: string) {
     } else if (char === ')') {
       depth--;
     } else if (char === ',' && depth === 0) {
-      result.push(current.trim());
-      current = '';
-      continue;
+      result.push(input.slice(start, i).trim());
+      start = i + 1;
     }
-
-    current += char;
   }
 
-  if (current.trim() !== '') {
-    result.push(current.trim());
+  const last = input.slice(start).trim();
+  if (last !== '') {
+    result.push(last);
   }
 
   return result;
