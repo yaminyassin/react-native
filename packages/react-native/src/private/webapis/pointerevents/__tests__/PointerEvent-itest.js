@@ -281,3 +281,9 @@ describe('PointerEvent', () => {
     expect(event.target).toBe(target);
   });
 });
+
+describe('navigator.maxTouchPoints', () => {
+  it('is a number', () => {
+    expect(typeof untyped(navigator).maxTouchPoints).toBe('number');
+  });
+});

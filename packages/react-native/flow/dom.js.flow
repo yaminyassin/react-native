@@ -271,12 +271,14 @@ type PointerEventTypes =
   | 'pointerenter'
   | 'pointerdown'
   | 'pointermove'
+  | 'pointerrawupdate'
   | 'pointerup'
   | 'pointercancel'
   | 'pointerout'
   | 'pointerleave'
   | 'gotpointercapture'
-  | 'lostpointercapture';
+  | 'lostpointercapture'
+  | 'auxclick';
 type AnimationEventTypes =
   'animationstart' | 'animationend' | 'animationiteration';
 type ClipboardEventTypes = 'clipboardchange' | 'cut' | 'copy' | 'paste';
@@ -837,8 +839,13 @@ type PointerEvent$PointerEventInit = MouseEvent$MouseEventInit & {
   tiltX?: number,
   tiltY?: number,
   twist?: number,
+  altitudeAngle?: number,
+  azimuthAngle?: number,
   pointerType?: string,
   isPrimary?: boolean,
+  persistentDeviceId?: number,
+  coalescedEvents?: Array<PointerEvent>,
+  predictedEvents?: Array<PointerEvent>,
   ...
 };
 
@@ -855,8 +862,13 @@ declare class PointerEvent extends MouseEvent {
   tiltX: number;
   tiltY: number;
   twist: number;
+  altitudeAngle: number;
+  azimuthAngle: number;
   pointerType: string;
   isPrimary: boolean;
+  persistentDeviceId: number;
+  getCoalescedEvents(): Array<PointerEvent>;
+  getPredictedEvents(): Array<PointerEvent>;
 }
 
 declare class ProgressEvent extends Event {
@@ -3414,6 +3426,7 @@ declare class HTMLElement extends Element {
   onpointermove: ?Function;
   onpointerout: ?Function;
   onpointerover: ?Function;
+  onpointerrawupdate: ?Function;
   onpointerup: ?Function;
   onprogress: ?Function;
   onratechange: ?Function;

@@ -9,6 +9,9 @@
  */
 
 import {polyfillGlobal} from '../../../Libraries/Utilities/PolyfillFunctions';
+import createPointerEventPayload from '../renderer/events/createPointerEventPayload';
+import {installPointerEventHandlerAttributes} from '../webapis/pointerevents/internals/PointerEventHandlerAttributes';
+import NativePointerEvents from '../webapis/pointerevents/specs/NativePointerEvents';
 
 let initialized = false;
 
@@ -37,4 +40,24 @@ export default function setUpPointerEvents() {
     'PointerEvent',
     () => require('../webapis/pointerevents/PointerEvent').default,
   );
+
+  Object.defineProperty(
+    require('../webapis/html/navigator/Navigator').default.prototype,
+    'maxTouchPoints',
+    {
+      configurable: true,
+      enumerable: true,
+      get: () => NativePointerEvents?.getMaxTouchPoints() ?? 0,
+    },
+  );
+
+  // The backend calls it, see `W3CPointerEvent.cpp`.
+  Object.defineProperty(globalThis, 'RN$createPointerEventPayload', {
+    configurable: true,
+    value: createPointerEventPayload,
+  });
+
+  // `ReactNativeElement` and `ReactNativeDocument` do this themselves. Loading
+  // them here would read feature flags before the application can set them.
+  installPointerEventHandlerAttributes(globalThis);
 }

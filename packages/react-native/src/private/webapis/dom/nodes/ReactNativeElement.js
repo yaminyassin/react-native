@@ -387,6 +387,16 @@ if (!ReactNativeFeatureFlags.enableImperativeEvents()) {
       configurable: true,
     });
   }
+} else if (ReactNativeFeatureFlags.enableSharedPointerEventsBackend()) {
+  require('../../pointerevents/internals/PointerEventHandlerAttributes').installPointerEventHandlerAttributes(
+    ReactNativeElement.prototype,
+  );
+}
+
+if (ReactNativeFeatureFlags.enableSharedPointerEventsBackend()) {
+  require('../../pointerevents/internals/PointerCaptureMethods').installPointerCaptureMethods(
+    ReactNativeElement.prototype,
+  );
 }
 
 setWebInterfaceToStringTag(ReactNativeElement.prototype, 'HTMLElement');

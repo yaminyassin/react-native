@@ -4563,6 +4563,12 @@ class facebook::react::NativePlatformConstantsAndroidCxxSpec : public facebook::
 }
 
 template <typename T>
+class facebook::react::NativePointerEventsCxxSpec : public facebook::react::TurboModule {
+  protected NativePointerEventsCxxSpec(std::shared_ptr<facebook::react::CallInvoker> jsInvoker);
+  public static constexpr std::string_view kModuleName;
+}
+
+template <typename T>
 class facebook::react::NativeReactDevToolsRuntimeSettingsModuleCxxSpec : public facebook::react::TurboModule {
   protected NativeReactDevToolsRuntimeSettingsModuleCxxSpec(std::shared_ptr<facebook::react::CallInvoker> jsInvoker);
   public static constexpr std::string_view kModuleName;

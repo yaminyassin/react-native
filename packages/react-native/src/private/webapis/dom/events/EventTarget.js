@@ -22,6 +22,7 @@ import Event from './Event';
 import {getEventSlots, setIsTrusted} from './internals/EventInternals';
 import {
   EVENT_TARGET_GET_THE_PARENT_KEY,
+  EVENT_TARGET_LISTENER_ADDED_KEY,
   INTERNAL_DISPATCH_METHOD_KEY,
   getEventPath,
   getEventPathNode,
@@ -125,6 +126,8 @@ export default class EventTarget {
       }
       listeners = new Map();
       listenersByType.set(processedType, listeners);
+      // $FlowExpectedError[prop-missing]
+      this[EVENT_TARGET_LISTENER_ADDED_KEY]?.(processedType);
     } else if (listeners.has(callback)) {
       return;
     }
@@ -136,6 +139,7 @@ export default class EventTarget {
       removed: false,
     };
     listeners.set(callback, listener);
+    addedListenerCount++;
 
     const nonNullListeners = listeners;
 
@@ -285,9 +289,9 @@ function dispatch(
   // path. This skips the O(depth) ancestor walk (and the capture-phase
   // traversal over every ancestor) that the DOM dispatch algorithm otherwise
   // performs even for non-bubbling events.
-  const path = event.rnIsDirect
+  let path = event.rnIsDirect
     ? [getEventPathNode(eventTarget)]
-    : getEventPath(eventTarget);
+    : getEventPath(eventTarget, slots.listeningTargetCount);
 
   slots.dispatchFlag = true;
   slots.target = eventTarget;
@@ -304,6 +308,7 @@ function dispatch(
   // The loops run for every ancestor of the target, and most of them do not
   // listen. So they do nothing but look for listeners.
   const type = event.type;
+  const listenerCountBefore = addedListenerCount;
 
   const capturedPropName = slots.capturedPropName;
   for (let i = path.length - 1; i >= 0; i--) {
@@ -332,8 +337,12 @@ function dispatch(
   // the bubbling phase.
   const bubbles = event.bubbles;
   const bubbledPropName = slots.bubbledPropName;
-  for (let i = 0; i < path.length && (i === 0 || bubbles); i++) {
-    if (slots.stopPropagationFlag) {
+  for (let i = 0; i === 0 || bubbles; i++) {
+    if (i === path.length && addedListenerCount !== listenerCountBefore) {
+      // A listener added another one, maybe to a target that was left out.
+      path = getEventPath(eventTarget);
+    }
+    if (i >= path.length || slots.stopPropagationFlag) {
       break;
     }
 
@@ -359,6 +368,7 @@ function dispatch(
   slots.dispatchFlag = false;
   slots.stopImmediatePropagationFlag = false;
   slots.stopPropagationFlag = false;
+  slots.listeningTargetCount = Infinity;
 
   // Trusted dispatch: surface the first listener error synchronously, after the
   // event has been fully cleaned up.
@@ -466,6 +476,9 @@ const NONE = 0;
 const CAPTURING_PHASE = 1;
 const AT_TARGET = 2;
 const BUBBLING_PHASE = 3;
+
+// How many listeners were ever added to a target.
+let addedListenerCount = 0;
 
 type ListenerErrorState = {hasError: boolean, error: unknown};
 
