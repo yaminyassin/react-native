@@ -360,6 +360,27 @@ const container = StyleSheet.compose(page.container, lists.listContainer);
   onLostPointerCapture={e => e.nativeEvent.pointerId}
   onLostPointerCaptureCapture={e => e.nativeEvent.pointerId}
 />;
+<View
+  style={{touchAction: 'pan-y pinch-zoom'}}
+  onPointerRawUpdate={e =>
+    e.nativeEvent.getCoalescedEvents?.().map(({clientX}) => clientX)
+  }
+  onPointerRawUpdateCapture={e => e.nativeEvent.movementX}
+  onPointerMove={e =>
+    e.nativeEvent.getPredictedEvents?.().map(({timeStamp}) => timeStamp)
+  }
+  onPointerDown={({nativeEvent}) => {
+    const angles: Array<number | undefined> = [
+      nativeEvent.altitudeAngle,
+      nativeEvent.azimuthAngle,
+    ];
+    return [angles, nativeEvent.persistentDeviceId];
+  }}
+  onAuxClick={e => e.nativeEvent.button}
+  onAuxClickCapture={e => e.nativeEvent.button}
+  onContextMenu={e => e.nativeEvent.button}
+  onContextMenuCapture={e => e.nativeEvent.button}
+/>;
 const text = StyleSheet.compose(page.text, lists.listItem) as TextStyle;
 <Text style={text} />;
 

@@ -187,6 +187,18 @@ export interface NativeMouseEvent extends NativeUIEvent {
    * The Y coordinate of the mouse pointer between that event and the padding edge of the target node
    */
   readonly offsetY: number;
+  /**
+   * How far the pointer moved on the X axis since the last move, in screen coordinates.
+   *
+   * Only with the shared pointer events backend.
+   */
+  readonly movementX?: number | undefined;
+  /**
+   * How far the pointer moved on the Y axis since the last move, in screen coordinates.
+   *
+   * Only with the shared pointer events backend.
+   */
+  readonly movementY?: number | undefined;
 }
 
 /**
@@ -238,6 +250,46 @@ export interface NativePointerEvent extends NativeMouseEvent {
    * Indicates if the pointer represents the primary pointer of this pointer type.
    */
   readonly isPrimary: boolean;
+  /**
+   * The angle between the pointer (e.g. pen stylus) and the screen in radians, from 0 (parallel to
+   * the screen) to π/2 (perpendicular to it).
+   *
+   * Only with the shared pointer events backend.
+   */
+  readonly altitudeAngle?: number | undefined;
+  /**
+   * The direction in which the pointer (e.g. pen stylus) leans in radians, from 0 to 2π, clockwise
+   * from the X axis.
+   *
+   * Only with the shared pointer events backend.
+   */
+  readonly azimuthAngle?: number | undefined;
+  /**
+   * A number for the physical device, like one of several pens. 0 when it is not known.
+   *
+   * Only with the shared pointer events backend.
+   */
+  readonly persistentDeviceId?: number | undefined;
+  /**
+   * When the values were measured, on the clock of `performance.now()`.
+   *
+   * Only with the shared pointer events backend.
+   */
+  readonly timeStamp?: number | undefined;
+  /**
+   * All positions of the pointer since the last event, for `pointermove` and `pointerrawupdate`.
+   *
+   * Only with the shared pointer events backend.
+   */
+  readonly getCoalescedEvents?:
+    (() => ReadonlyArray<NativePointerEvent>) | undefined;
+  /**
+   * Where the pointer will probably be next, for `pointermove`.
+   *
+   * Only with the shared pointer events backend.
+   */
+  readonly getPredictedEvents?:
+    (() => ReadonlyArray<NativePointerEvent>) | undefined;
 }
 
 export type PointerEvent = NativeSyntheticEvent<NativePointerEvent>;
@@ -275,4 +327,11 @@ export interface PointerEvents {
   onGotPointerCaptureCapture?: ((event: PointerEvent) => void) | undefined;
   onLostPointerCapture?: ((event: PointerEvent) => void) | undefined;
   onLostPointerCaptureCapture?: ((event: PointerEvent) => void) | undefined;
+  // Only with the shared pointer events backend.
+  onPointerRawUpdate?: ((event: PointerEvent) => void) | undefined;
+  onPointerRawUpdateCapture?: ((event: PointerEvent) => void) | undefined;
+  onAuxClick?: ((event: PointerEvent) => void) | undefined;
+  onAuxClickCapture?: ((event: PointerEvent) => void) | undefined;
+  onContextMenu?: ((event: PointerEvent) => void) | undefined;
+  onContextMenuCapture?: ((event: PointerEvent) => void) | undefined;
 }

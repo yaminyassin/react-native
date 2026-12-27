@@ -108,7 +108,7 @@ type MouseEventProps = Readonly<{
 }>;
 
 // Experimental/Work in Progress Pointer Event Callbacks (not yet ready for use)
-type PointerEventProps = Readonly<{
+export type PointerEventProps = Readonly<{
   onClick?: ?(event: PointerEvent) => void,
   onClickCapture?: ?(event: PointerEvent) => void,
   onPointerEnter?: ?(event: PointerEvent) => void,
@@ -131,6 +131,13 @@ type PointerEventProps = Readonly<{
   onGotPointerCaptureCapture?: ?(e: PointerEvent) => void,
   onLostPointerCapture?: ?(e: PointerEvent) => void,
   onLostPointerCaptureCapture?: ?(e: PointerEvent) => void,
+  // Only with the shared pointer events backend.
+  onPointerRawUpdate?: ?(event: PointerEvent) => void,
+  onPointerRawUpdateCapture?: ?(event: PointerEvent) => void,
+  onAuxClick?: ?(event: PointerEvent) => void,
+  onAuxClickCapture?: ?(event: PointerEvent) => void,
+  onContextMenu?: ?(event: PointerEvent) => void,
+  onContextMenuCapture?: ?(event: PointerEvent) => void,
 }>;
 
 type FocusEventProps = Readonly<{
