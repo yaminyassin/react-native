@@ -194,6 +194,18 @@ export function computeWindowedRenderLimits(
   );
   const overscanEnd = Math.max(0, visibleEnd + leadFactor * overscanLength);
 
+  // The first cell can be unmounted and still have the offset it had below a longer header.
+  const firstRenderedItem = Math.min(prev.first, itemCount - 1);
+  const firstItemOffset =
+    Math.min(
+      listMetrics.getCellMetricsApprox(0, props).offset,
+      listMetrics.getCellMetricsApprox(firstRenderedItem, props).offset,
+    ) * zoomScale;
+  if (firstItemOffset > overscanEnd) {
+    // Entire list is after our overscan window
+    return {first: 0, last: Math.min(itemCount, maxToRenderPerBatch) - 1};
+  }
+
   const lastItemOffset =
     listMetrics.getCellMetricsApprox(itemCount - 1, props).offset * zoomScale;
   if (lastItemOffset < overscanBegin) {

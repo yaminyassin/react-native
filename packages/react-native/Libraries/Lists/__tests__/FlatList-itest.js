@@ -633,6 +633,21 @@ describe('<FlatList>', () => {
           expect(mountedRows.size).toBeLessThanOrEqual(7);
         }
       });
+
+      it('does not mount all rows while the window ends in the header', () => {
+        root = Fantom.createRoot({viewportWidth: 400, viewportHeight: 500});
+        const {scrollTo} = render({
+          ListHeaderComponent: <View style={{height: 2000}} />,
+          maxToRenderPerBatch: 5,
+        });
+
+        expect(sortedMountedRows()).toEqual(range(0, 4));
+
+        // The window ends at 2250 here.
+        scrollTo(1250);
+
+        expect(sortedMountedRows()).toEqual(range(0, 2));
+      });
     });
 
     describe('onEndReached', () => {

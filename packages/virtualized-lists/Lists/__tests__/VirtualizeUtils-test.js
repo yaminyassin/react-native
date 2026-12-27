@@ -517,4 +517,64 @@ describe('computeWindowedRenderLimits', function () {
       ),
     ).toEqual({first: 7, last: 7});
   });
+
+  it('renders one batch while the first cell is after the window', function () {
+    const headerLength = 1000;
+    const cells = Array.from({length: 100}, (_, index) => ({
+      length: 100,
+      offset: headerLength + 100 * index,
+    }));
+    const listMetrics = measuredCells(cells);
+    const windowAt = (offset: number, itemCount: number = cells.length) =>
+      computeWindowedRenderLimits(
+        keyedProps(itemCount),
+        10,
+        3,
+        {first: 0, last: Math.min(itemCount, 10) - 1},
+        listMetrics,
+        {...defaultScrollMetrics, offset, visibleLength: 400},
+      );
+
+    expect(windowAt(0)).toEqual({first: 0, last: 9});
+    expect(windowAt(199)).toEqual({first: 0, last: 9});
+    expect(windowAt(0, 4)).toEqual({first: 0, last: 3});
+    // The window ends at 1250 here.
+    expect(windowAt(450)).toEqual({first: 0, last: 2});
+  });
+
+  it('keeps the visible cells when the first cells were measured below a longer header', function () {
+    const cells = Array.from({length: 100}, (_, index) => ({
+      length: 100,
+      offset: (index < 10 ? 9000 : 1000) + 100 * index,
+    }));
+
+    expect(
+      computeWindowedRenderLimits(
+        keyedProps(cells.length),
+        10,
+        3,
+        {first: 45, last: 57},
+        measuredCells(cells),
+        {...defaultScrollMetrics, offset: 6000, visibleLength: 400},
+      ),
+    ).toEqual({first: 45, last: 57});
+  });
+
+  it('accepts a previous window that is beyond the end of the list', function () {
+    const cells = Array.from({length: 5}, (_, index) => ({
+      length: 100,
+      offset: 100 * index,
+    }));
+
+    expect(
+      computeWindowedRenderLimits(
+        keyedProps(cells.length),
+        10,
+        3,
+        {first: 50, last: 60},
+        measuredCells(cells),
+        defaultScrollMetrics,
+      ),
+    ).toEqual({first: 0, last: 4});
+  });
 });
