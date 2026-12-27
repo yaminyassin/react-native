@@ -314,6 +314,15 @@ ShadowTree::Unique UIManager::stopSurface(SurfaceId surfaceId) const {
     if (leakChecker_) {
       leakChecker_->stopSurface(surfaceId);
     }
+
+    if (pointerEventsBackend_ != nullptr) {
+      // The root hears no more pointer events. A commit locks its tree before
+      // this mutex, so the tree is read first.
+      auto rootEventEmitter =
+          shadowTree->getCurrentRevision().rootShadowNode->getEventEmitter();
+      std::scoped_lock lock(EventEmitter::DispatchMutex());
+      rootEventEmitter->setEnabled(false);
+    }
   }
 
   if (ReactNativeFeatureFlags::useSharedAnimatedBackend()) {
@@ -758,6 +767,16 @@ void UIManager::unstable_setAnimationBackend(
 std::weak_ptr<UIManagerAnimationBackend>
 UIManager::unstable_getAnimationBackend() {
   return animationBackend_;
+}
+
+void UIManager::setPointerEventsBackend(
+    std::shared_ptr<PointerEventsBackend> pointerEventsBackend) {
+  pointerEventsBackend_ = std::move(pointerEventsBackend);
+}
+
+std::shared_ptr<PointerEventsBackend> UIManager::getPointerEventsBackend()
+    const {
+  return pointerEventsBackend_;
 }
 
 const LayoutableShadowNode::TransformOverrideProvider*

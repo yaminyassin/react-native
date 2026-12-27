@@ -212,6 +212,12 @@ const PodspecExceptions = {
       },
 
       {
+        name: 'pointerevents',
+        headerPatterns: ['react/renderer/pointerevents/**/*.h'],
+        headerDir: 'react/renderer/pointerevents',
+      },
+
+      {
         name: 'templateprocessor',
         headerPatterns: ['react/renderer/templateprocessor/**/*.h'],
         excludePatterns: ['react/renderer/templateprocessor/tests'],

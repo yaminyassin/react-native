@@ -335,6 +335,11 @@ val preparePrefab by
                           "../ReactCommon/react/renderer/animationbackend/",
                           "react/renderer/animationbackend/",
                       ),
+                      // react_renderer_pointerevents
+                      Pair(
+                          "../ReactCommon/react/renderer/pointerevents/",
+                          "react/renderer/pointerevents/",
+                      ),
                       // react_renderer_viewtransition
                       Pair(
                           "../ReactCommon/react/renderer/viewtransition/",

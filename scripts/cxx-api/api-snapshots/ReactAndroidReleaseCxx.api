@@ -1139,12 +1139,14 @@ class facebook::react::EventBeatManagerObserver {
 
 class facebook::react::EventDispatcher {
   public EventDispatcher(const facebook::react::EventQueueProcessor& eventProcessor, std::unique_ptr<facebook::react::EventBeat> eventBeat, facebook::react::StatePipe statePipe, std::weak_ptr<facebook::react::EventLogger> eventLogger);
+  public bool notifyListeners(const facebook::react::RawEvent& rawEvent) const;
   public using Shared = std::shared_ptr<const facebook::react::EventDispatcher>;
   public using Weak = std::weak_ptr<const facebook::react::EventDispatcher>;
   public void addListener(std::shared_ptr<const facebook::react::EventListener> listener) const;
   public void dispatchEvent(facebook::react::RawEvent&& rawEvent) const;
   public void dispatchStateUpdate(facebook::react::StateUpdate&& stateUpdate, facebook::react::EventQueue::UpdateMode updateMode) const;
   public void dispatchUniqueEvent(facebook::react::RawEvent&& rawEvent) const;
+  public void enqueueEvent(facebook::react::RawEvent&& rawEvent) const;
   public void removeListener(const std::shared_ptr<const facebook::react::EventListener>& listener) const;
 }
 
@@ -1154,6 +1156,7 @@ class facebook::react::EventEmitter {
   public static facebook::react::ValueFactory defaultPayloadFactory();
   public static std::mutex& DispatchMutex();
   public static std::string normalizeEventType(std::string type);
+  public std::shared_ptr<const facebook::react::ShadowNodeFamily> getShadowNodeFamily() const;
   public using Shared = std::shared_ptr<facebook::react::EventEmitter>;
   public virtual ~EventEmitter() = default;
   public void dispatchEvent(std::string type, const facebook::react::ValueFactory& payloadFactory = facebook::react::EventEmitter::defaultPayloadFactory(), facebook::react::RawEvent::Category category = facebook::react::RawEvent::Category::Unspecified) const;
@@ -2289,14 +2292,17 @@ class facebook::react::ShadowNodeFamily : public facebook::jsi::NativeState {
   public facebook::react::ComponentName getComponentName() const;
   public facebook::react::InstanceHandle::Shared getInstanceHandle() const;
   public facebook::react::ShadowNodeFamily::AncestorList getAncestors(const facebook::react::ShadowNode& ancestorShadowNode) const;
+  public facebook::react::ShadowNodeFamily::Shared getParent() const;
   public facebook::react::SharedEventEmitter getEventEmitter() const;
   public facebook::react::SurfaceId getSurfaceId() const;
   public facebook::react::Tag getTag() const;
   public mutable std::mutex nativePropsMutex;
   public std::shared_ptr<const facebook::react::State> getMostRecentState() const;
+  public uint64_t getEventListeners() const;
   public using AncestorList = std::vector<std::pair<std::reference_wrapper<const facebook::react::ShadowNode>, int>>;
   public using Shared = std::shared_ptr<facebook::react::ShadowNodeFamily>;
   public using Weak = std::weak_ptr<facebook::react::ShadowNodeFamily>;
+  public void addEventListeners(uint64_t events) const;
   public void dispatchRawState(facebook::react::StateUpdate&& stateUpdate, facebook::react::EventQueue::UpdateMode updateMode);
   public void onFamilyDestroyed(std::function<void(const facebook::react::ShadowNodeFamily& family)> callback);
   public void onUnmountedFamilyDestroyed(std::function<void(const facebook::react::ShadowNodeFamily& family)> callback);
@@ -2831,6 +2837,7 @@ enum facebook::react::DisplayType {
 
 enum facebook::react::EventPayloadType {
   PointerEvent,
+  PointerEventsEntry,
   ScrollEvent,
   ValueFactory,
 }

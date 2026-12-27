@@ -9,6 +9,7 @@
 
 #include <react/cxxstableapi/UmbrellaGuard.h>
 
+#include <atomic>
 #include <memory>
 #include <mutex>
 
@@ -62,6 +63,19 @@ class ShadowNodeFamily final : public jsi::NativeState {
    * only once (and the model enforces that this first call is not concurrent).
    */
   void setParent(const ShadowNodeFamily::Shared &parent);
+
+  /*
+   * The family of the parent. Empty for the root of a surface, for a node that
+   * was never inserted, and when the parent does not exist any more.
+   */
+  ShadowNodeFamily::Shared getParent() const;
+
+  /*
+   * The events that JavaScript has listened to on nodes of this family, as bits
+   * of `ViewEvents`. Can be called from any thread.
+   */
+  void addEventListeners(uint64_t events) const;
+  uint64_t getEventListeners() const;
 
   /*
    * Returns a handle (or name) associated with the component.
@@ -216,6 +230,8 @@ class ShadowNodeFamily final : public jsi::NativeState {
    * Determines if the ShadowNodeFamily was ever part of a committed shadow tree.
    */
   bool hasBeenMounted_{false};
+
+  mutable std::atomic<uint64_t> eventListeners_{0};
 };
 
 } // namespace facebook::react

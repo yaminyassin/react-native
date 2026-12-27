@@ -3346,6 +3346,7 @@ using facebook::react::NativeMethodCallFunc = std::function<void()>;
 using facebook::react::ParagraphProps = HostPlatformParagraphProps;
 using facebook::react::PointerHoverTrackerRegistry = std::unordered_map<facebook::react::PointerIdentifier, facebook::react::PointerHoverTracker::Unique>;
 using facebook::react::PointerIdentifier = int32_t;
+using facebook::react::PointerTarget = std::shared_ptr<const facebook::react::ShadowNodeFamily>;
 using facebook::react::PromiseSetupFunctionType = std::function<void(facebook::jsi::Runtime& rt, std::shared_ptr<facebook::react::Promise>)>;
 using facebook::react::PullToRefreshViewComponentDescriptor = facebook::react::ConcreteComponentDescriptor<facebook::react::PullToRefreshViewShadowNode>;
 using facebook::react::PullToRefreshViewShadowNode = facebook::react::ConcreteViewShadowNode<facebook::react::PullToRefreshViewComponentName, facebook::react::PullToRefreshViewProps, facebook::react::PullToRefreshViewEventEmitter, facebook::react::PullToRefreshViewState>;
@@ -4346,12 +4347,14 @@ struct facebook::react::EventBeat::OwnerBox {
 
 class facebook::react::EventDispatcher {
   public EventDispatcher(const facebook::react::EventQueueProcessor& eventProcessor, std::unique_ptr<facebook::react::EventBeat> eventBeat, facebook::react::StatePipe statePipe, std::weak_ptr<facebook::react::EventLogger> eventLogger);
+  public bool notifyListeners(const facebook::react::RawEvent& rawEvent) const;
   public using Shared = std::shared_ptr<const facebook::react::EventDispatcher>;
   public using Weak = std::weak_ptr<const facebook::react::EventDispatcher>;
   public void addListener(std::shared_ptr<const facebook::react::EventListener> listener) const;
   public void dispatchEvent(facebook::react::RawEvent&& rawEvent) const;
   public void dispatchStateUpdate(facebook::react::StateUpdate&& stateUpdate, facebook::react::EventQueue::UpdateMode updateMode) const;
   public void dispatchUniqueEvent(facebook::react::RawEvent&& rawEvent) const;
+  public void enqueueEvent(facebook::react::RawEvent&& rawEvent) const;
   public void removeListener(const std::shared_ptr<const facebook::react::EventListener>& listener) const;
 }
 
@@ -4361,6 +4364,7 @@ class facebook::react::EventEmitter {
   public static facebook::react::ValueFactory defaultPayloadFactory();
   public static std::mutex& DispatchMutex();
   public static std::string normalizeEventType(std::string type);
+  public std::shared_ptr<const facebook::react::ShadowNodeFamily> getShadowNodeFamily() const;
   public using Shared = std::shared_ptr<facebook::react::EventEmitter>;
   public virtual ~EventEmitter() = default;
   public void dispatchEvent(std::string type, const facebook::react::ValueFactory& payloadFactory = facebook::react::EventEmitter::defaultPayloadFactory(), facebook::react::RawEvent::Category category = facebook::react::RawEvent::Category::Unspecified) const;
@@ -5416,6 +5420,33 @@ class facebook::react::PlatformTimerRegistry {
   public virtual ~PlatformTimerRegistry() noexcept = default;
 }
 
+class facebook::react::PointerEventsBackend : public facebook::react::UIManagerCommitHook {
+  public PointerEventsBackend(std::weak_ptr<const facebook::react::UIManager> uiManager, facebook::react::EventDispatcher::Weak eventDispatcher, std::weak_ptr<facebook::react::EventLogger> eventLogger);
+  public bool canPan(int pointerId, facebook::react::Tag viewTag, facebook::react::Point distance) const;
+  public bool canZoom(int pointerId, facebook::react::Tag viewTag) const;
+  public bool hasPointerCapture(int pointerId, const facebook::react::PointerTarget& node) const;
+  public bool needsTarget(int pointerId, int buttons);
+  public facebook::react::PointerEventsBackend::CaptureResult releasePointerCapture(int pointerId, const facebook::react::PointerTarget& node);
+  public facebook::react::PointerEventsBackend::CaptureResult setPointerCapture(int pointerId, const facebook::react::PointerTarget& node);
+  public facebook::react::PointerTarget getRoot(facebook::react::SurfaceId surfaceId) const;
+  public int getMaxTouchPoints() const;
+  public using DispatchToJavaScript = std::function<void(facebook::react::EventTarget* eventTarget, const std::string& type, facebook::react::ReactEventPriority priority, const facebook::react::EventPayload& payload, facebook::react::HighResTimeStamp timeStamp)>;
+  public virtual void commitHookWasRegistered(const facebook::react::UIManager&) noexcept override;
+  public virtual void commitHookWasUnregistered(const facebook::react::UIManager&) noexcept override;
+  public virtual void shadowTreeDidCommit(const facebook::react::ShadowTree& shadowTree, const facebook::react::RootShadowNode::Shared& rootShadowNode, const std::vector<const facebook::react::LayoutableShadowNode*>& affectedLayoutableNodes) noexcept override;
+  public void addEventListener(const facebook::react::PointerTarget& node, const std::string& eventName);
+  public void dispatchEvents(facebook::jsi::Runtime& runtime, const facebook::react::EventPayload& payload, const facebook::react::PointerEventsBackend::DispatchToJavaScript& dispatch);
+  public void handleSample(facebook::react::PointerSample&& sample);
+  public void setMaxTouchPoints(int maxTouchPoints);
+  public ~PointerEventsBackend() noexcept override;
+}
+
+enum facebook::react::PointerEventsBackend::CaptureResult : uint8_t {
+  NodeNotConnected,
+  PointerNotFound,
+  Success,
+}
+
 class facebook::react::PointerEventsProcessor {
   public bool hasPointerCapture(facebook::react::PointerIdentifier pointerId, const facebook::react::ShadowNode* shadowNode);
   public static std::shared_ptr<const facebook::react::ShadowNode> getShadowNodeFromEventTarget(facebook::jsi::Runtime& runtime, facebook::react::EventTarget* target);
@@ -5892,14 +5923,17 @@ class facebook::react::ShadowNodeFamily : public facebook::jsi::NativeState {
   public facebook::react::ComponentName getComponentName() const;
   public facebook::react::InstanceHandle::Shared getInstanceHandle() const;
   public facebook::react::ShadowNodeFamily::AncestorList getAncestors(const facebook::react::ShadowNode& ancestorShadowNode) const;
+  public facebook::react::ShadowNodeFamily::Shared getParent() const;
   public facebook::react::SharedEventEmitter getEventEmitter() const;
   public facebook::react::SurfaceId getSurfaceId() const;
   public facebook::react::Tag getTag() const;
   public mutable std::mutex nativePropsMutex;
   public std::shared_ptr<const facebook::react::State> getMostRecentState() const;
+  public uint64_t getEventListeners() const;
   public using AncestorList = std::vector<std::pair<std::reference_wrapper<const facebook::react::ShadowNode>, int>>;
   public using Shared = std::shared_ptr<facebook::react::ShadowNodeFamily>;
   public using Weak = std::weak_ptr<facebook::react::ShadowNodeFamily>;
+  public void addEventListeners(uint64_t events) const;
   public void dispatchRawState(facebook::react::StateUpdate&& stateUpdate, facebook::react::EventQueue::UpdateMode updateMode);
   public void onFamilyDestroyed(std::function<void(const facebook::react::ShadowNodeFamily& family)> callback);
   public void onUnmountedFamilyDestroyed(std::function<void(const facebook::react::ShadowNodeFamily& family)> callback);
@@ -6410,6 +6444,7 @@ class facebook::react::UIManager : public facebook::react::ShadowTreeDelegate {
   public std::shared_ptr<const facebook::react::ContextContainer> getContextContainer() const;
   public std::shared_ptr<const facebook::react::ShadowNode> findNodeAtPoint(const std::shared_ptr<const facebook::react::ShadowNode>& shadowNode, facebook::react::Point point) const;
   public std::shared_ptr<const facebook::react::ShadowNode> getNewestCloneOfShadowNode(const facebook::react::ShadowNode& shadowNode) const;
+  public std::shared_ptr<facebook::react::PointerEventsBackend> getPointerEventsBackend() const;
   public std::shared_ptr<facebook::react::ShadowNode> cloneNode(const facebook::react::ShadowNode& shadowNode, const std::shared_ptr<const std::vector<std::shared_ptr<const facebook::react::ShadowNode>>>& children, facebook::react::RawProps rawProps) const;
   public std::shared_ptr<facebook::react::ShadowNode> createNode(facebook::react::Tag tag, const std::string& componentName, facebook::react::SurfaceId surfaceId, facebook::react::RawProps props, facebook::react::InstanceHandle::Shared instanceHandle) const;
   public virtual facebook::react::RootShadowNode::Unshared shadowTreeWillCommit(const facebook::react::ShadowTree& shadowTree, const facebook::react::RootShadowNode::Shared& oldRootShadowNode, const facebook::react::RootShadowNode::Unshared& newRootShadowNode, const facebook::react::ShadowTree::CommitOptions& commitOptions) const override;
@@ -6432,6 +6467,7 @@ class facebook::react::UIManager : public facebook::react::ShadowTreeDelegate {
   public void setDelegate(facebook::react::UIManagerDelegate* delegate);
   public void setIsJSResponder(const std::shared_ptr<const facebook::react::ShadowNode>& shadowNode, bool isJSResponder, bool blockNativeResponder) const;
   public void setNativeAnimatedDelegate(std::weak_ptr<facebook::react::UIManagerNativeAnimatedDelegate> delegate);
+  public void setPointerEventsBackend(std::shared_ptr<facebook::react::PointerEventsBackend> pointerEventsBackend);
   public void setSurfaceProps(facebook::react::SurfaceId surfaceId, std::string moduleName, folly::dynamic props, facebook::react::DisplayMode displayMode) const noexcept;
   public void setViewTransitionDelegate(facebook::react::UIManagerViewTransitionDelegate* delegate);
   public void startEmptySurface(facebook::react::ShadowTree::Unique&& shadowTree) const noexcept;
@@ -7207,6 +7243,7 @@ enum facebook::react::EllipsizeMode {
 
 enum facebook::react::EventPayloadType {
   PointerEvent,
+  PointerEventsEntry,
   ScrollEvent,
   ValueFactory,
 }
@@ -8533,6 +8570,16 @@ struct facebook::react::PointerEventTarget {
   public std::shared_ptr<const facebook::react::ShadowNode> target;
 }
 
+struct facebook::react::PointerSample {
+  public bool canHover;
+  public bool isCancelled;
+  public bool isDirect;
+  public bool isTargetKnown;
+  public facebook::react::Point targetPoint;
+  public facebook::react::PointerTarget target;
+  public facebook::react::W3CPointerEvent event;
+}
+
 struct facebook::react::ProcessedColorStop {
   public bool operator==(const facebook::react::ProcessedColorStop& other) const = default;
   public facebook::react::SharedColor color;
@@ -8922,6 +8969,24 @@ enum facebook::react::ViewEvents::Offset : std::size_t {
   TouchEnd,
   TouchMove,
   TouchStart,
+}
+
+struct facebook::react::W3CPointerEvent : public facebook::react::PointerEvent {
+  public W3CPointerEvent();
+  public bool isForDocument;
+  public facebook::react::Float altitudeAngle;
+  public facebook::react::Float azimuthAngle;
+  public facebook::react::Point getOffsetPoint() const;
+  public facebook::react::Point movement;
+  public facebook::react::PointerTarget relatedTarget;
+  public facebook::react::PointerTarget target;
+  public int listeningTargetCount;
+  public int persistentDeviceId;
+  public std::vector<facebook::react::W3CPointerEvent> coalescedEvents;
+  public std::vector<facebook::react::W3CPointerEvent> predictedEvents;
+  public std::weak_ptr<const facebook::react::UIManager> uiManager;
+  public virtual facebook::jsi::Value asJSIValue(facebook::jsi::Runtime& runtime) const override;
+  public virtual std::optional<double> extractValue(const std::vector<std::string>& path) const override;
 }
 
 template <CSSDataType AllowedTypeT, facebook::react::CSSDelimiter Delimeter>
