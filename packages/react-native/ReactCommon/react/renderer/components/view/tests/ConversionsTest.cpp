@@ -683,4 +683,30 @@ TEST(ConversionsTest, parses_vertical_text_cursor) {
   EXPECT_EQ(cursor, Cursor::VerticalText);
 }
 
+// https://www.w3.org/TR/pointerevents3/#the-touch-action-css-property
+TEST(ConversionsTest, parses_touch_action) {
+  auto parse = [](const char* value) {
+    auto result = TouchAction::None;
+    auto parserContext = PropsParserContext{-1, ContextContainer{}};
+    fromRawValue(parserContext, RawValue(folly::dynamic(value)), result);
+    return result;
+  };
+  EXPECT_EQ(parse("auto"), TouchAction::Auto);
+  EXPECT_EQ(parse("none"), TouchAction::None);
+  EXPECT_EQ(parse("manipulation"), TouchAction::Auto);
+  EXPECT_EQ(parse("pan-x"), TouchAction::PanX);
+  EXPECT_EQ(parse("pan-up"), TouchAction::PanUp);
+  EXPECT_EQ(
+      parse("pinch-zoom pan-y  pan-left"),
+      TouchAction::PinchZoom | TouchAction::PanY | TouchAction::PanLeft);
+
+  // A value that is not valid counts as not given.
+  EXPECT_EQ(parse(""), TouchAction::Auto);
+  EXPECT_EQ(parse("pan-z"), TouchAction::Auto);
+  EXPECT_EQ(parse("pan-x none"), TouchAction::Auto);
+  EXPECT_EQ(parse("pan-x pan-left"), TouchAction::Auto);
+  EXPECT_EQ(parse("pan-up pan-down"), TouchAction::Auto);
+  EXPECT_EQ(parse("pinch-zoom pinch-zoom"), TouchAction::Auto);
+}
+
 } // namespace facebook::react

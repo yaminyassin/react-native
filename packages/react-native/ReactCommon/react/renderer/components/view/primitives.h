@@ -23,6 +23,36 @@ namespace facebook::react {
 
 enum class PointerEventsMode : uint8_t { Auto, None, BoxNone, BoxOnly };
 
+/*
+ * What the platform may do with a pointer on a view, as a set of bits.
+ * https://www.w3.org/TR/pointerevents3/#the-touch-action-css-property
+ *
+ * The names say where the content is panned to: a finger that moves to the left
+ * is `PanRight`. `manipulation` is the same as `auto`, because no platform zooms
+ * with a double tap.
+ */
+enum class TouchAction : uint8_t {
+  None = 0,
+  PanLeft = 1 << 0,
+  PanRight = 1 << 1,
+  PanX = PanLeft | PanRight,
+  PanUp = 1 << 2,
+  PanDown = 1 << 3,
+  PanY = PanUp | PanDown,
+  PinchZoom = 1 << 4,
+  Auto = PanX | PanY | PinchZoom,
+};
+
+constexpr TouchAction operator&(TouchAction lhs, TouchAction rhs)
+{
+  return static_cast<TouchAction>(static_cast<uint8_t>(lhs) & static_cast<uint8_t>(rhs));
+}
+
+constexpr TouchAction operator|(TouchAction lhs, TouchAction rhs)
+{
+  return static_cast<TouchAction>(static_cast<uint8_t>(lhs) | static_cast<uint8_t>(rhs));
+}
+
 struct ViewEvents {
   std::bitset<64> bits{};
 
@@ -69,6 +99,16 @@ struct ViewEvents {
     PointerDownCapture = 35,
     PointerUp = 36,
     PointerUpCapture = 37,
+    PointerCancel = 38,
+    PointerCancelCapture = 39,
+    GotPointerCaptureCapture = 40,
+    LostPointerCaptureCapture = 41,
+    AuxClick = 42,
+    AuxClickCapture = 43,
+    ContextMenu = 44,
+    ContextMenuCapture = 45,
+    PointerRawUpdate = 46,
+    PointerRawUpdateCapture = 47,
   };
 
   constexpr bool operator[](const Offset offset) const

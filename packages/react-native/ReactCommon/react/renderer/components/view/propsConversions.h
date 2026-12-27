@@ -9,6 +9,7 @@
 
 #include <react/cxxstableapi/PrivateGuard.h>
 
+#include <react/featureflags/ReactNativeFeatureFlags.h>
 #include <react/renderer/components/view/conversions.h>
 #include <react/renderer/core/PropsParserContext.h>
 #include <react/renderer/core/propsConversions.h>
@@ -569,6 +570,21 @@ static inline ViewEvents convertRawProp(
       "onLostPointerCapture",
       sourceValue[Offset::LostPointerCapture],
       defaultValue[Offset::LostPointerCapture]);
+  if (ReactNativeFeatureFlags::enableSharedPointerEventsBackend()) {
+    auto convertEvent = [&](const char *name, Offset offset) {
+      result[offset] = convertRawProp(context, rawProps, name, sourceValue[offset], defaultValue[offset]);
+    };
+    convertEvent("onPointerCancel", Offset::PointerCancel);
+    convertEvent("onPointerCancelCapture", Offset::PointerCancelCapture);
+    convertEvent("onGotPointerCaptureCapture", Offset::GotPointerCaptureCapture);
+    convertEvent("onLostPointerCaptureCapture", Offset::LostPointerCaptureCapture);
+    convertEvent("onAuxClick", Offset::AuxClick);
+    convertEvent("onAuxClickCapture", Offset::AuxClickCapture);
+    convertEvent("onContextMenu", Offset::ContextMenu);
+    convertEvent("onContextMenuCapture", Offset::ContextMenuCapture);
+    convertEvent("onPointerRawUpdate", Offset::PointerRawUpdate);
+    convertEvent("onPointerRawUpdateCapture", Offset::PointerRawUpdateCapture);
+  }
 
   // PanResponder callbacks
   result[Offset::MoveShouldSetResponder] = convertRawProp(
