@@ -28,6 +28,17 @@ TesterMountingManager::TesterMountingManager(
 void TesterMountingManager::executeMount(
     SurfaceId surfaceId,
     MountingTransaction&& mountingTransaction) {
+  if (pausedSurfaces_.contains(surfaceId)) {
+    pausedTransactions_[surfaceId].push_back(std::move(mountingTransaction));
+    return;
+  }
+
+  mount(surfaceId, mountingTransaction);
+}
+
+void TesterMountingManager::mount(
+    SurfaceId surfaceId,
+    const MountingTransaction& mountingTransaction) {
   const auto& mutations = mountingTransaction.getMutations();
   LOG(INFO) << "executeMount: surfaceId = " << surfaceId;
 
@@ -42,6 +53,32 @@ void TesterMountingManager::executeMount(
   if (onAfterMount_ != nullptr) {
     onAfterMount_(surfaceId);
   }
+}
+
+void TesterMountingManager::pauseMounting(SurfaceId surfaceId) {
+  pausedSurfaces_.insert(surfaceId);
+}
+
+void TesterMountingManager::resumeMounting(SurfaceId surfaceId) {
+  pausedSurfaces_.erase(surfaceId);
+  auto it = pausedTransactions_.find(surfaceId);
+  if (it == pausedTransactions_.end()) {
+    return;
+  }
+  auto transactions = std::move(it->second);
+  pausedTransactions_.erase(it);
+  for (const auto& transaction : transactions) {
+    mount(surfaceId, transaction);
+  }
+}
+
+void TesterMountingManager::discardPausedMounting(SurfaceId surfaceId) {
+  pausedSurfaces_.erase(surfaceId);
+  pausedTransactions_.erase(surfaceId);
+}
+
+bool TesterMountingManager::isMountingPaused(SurfaceId surfaceId) const {
+  return pausedSurfaces_.contains(surfaceId);
 }
 
 void TesterMountingManager::dispatchCommand(
