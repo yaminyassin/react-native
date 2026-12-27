@@ -427,7 +427,7 @@ public class NetworkingModule(
     if (timeout != client.callTimeoutMillis()) {
       clientBuilder.callTimeout(timeout.toLong(), TimeUnit.MILLISECONDS)
     }
-    val client = clientBuilder.build()
+    val client = AddressFallback.install(clientBuilder.build())
 
     val requestHeaders = extractHeaders(headers, data)
     if (requestHeaders == null) {
