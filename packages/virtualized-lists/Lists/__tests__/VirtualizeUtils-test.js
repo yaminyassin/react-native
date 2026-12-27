@@ -120,6 +120,170 @@ describe('elementsThatOverlapOffsets', function () {
       ),
     ).toEqual([undefined, 1] as [undefined, number]);
   });
+
+  describe('when an offset is in the space between two cells', () => {
+    it('finds the second one if the content container has a gap', () => {
+      const cells = Array.from({length: 5}, (_, index) => ({
+        length: 100,
+        offset: 110 * index,
+      }));
+
+      expect(
+        elementsThatOverlapOffsets(
+          [100, 105, 110, 215, 435, 545],
+          keyedProps(cells.length),
+          measuredCells(cells),
+        ),
+      ).toEqual([0, 1, 1, 2, 4]);
+    });
+
+    it('finds the second one if getItemLayout leaves out separators', () => {
+      // A section header, which has no separator after it, and three items
+      const cells = [
+        {length: 40, offset: 0},
+        {length: 100, offset: 40},
+        {length: 100, offset: 150},
+        {length: 100, offset: 260},
+      ];
+
+      expect(
+        elementsThatOverlapOffsets(
+          [40, 140, 145, 150, 255, 365],
+          {
+            ...keyedProps(cells.length),
+            getItemLayout: (_, index) => ({index, ...cells[index]}),
+          },
+          new ListMetricsAggregator(),
+        ),
+      ).toEqual([0, 1, 2, 2, 3]);
+    });
+
+    it('finds a page at every offset where one starts', () => {
+      // Layout events have 32-bit numbers, so the end of a page is often not
+      // exactly the start of the next one.
+      const pages = Array.from({length: 100}, (_, index) => ({
+        length: Math.fround(2274 / 2.625),
+        offset: Math.fround((2274 * index) / 2.625),
+      }));
+      const pageStarts = pages.map(({offset}) => offset);
+
+      const found = elementsThatOverlapOffsets(
+        pageStarts,
+        keyedProps(pages.length),
+        measuredCells(pages),
+      );
+
+      pageStarts.forEach((_, index) => {
+        expect([index - 1, index]).toContain(found[index]);
+      });
+    });
+
+    it('finds nothing if cells have moved since they were measured', () => {
+      const cells = [
+        {length: 100, offset: 0},
+        {length: 100, offset: 110},
+        {length: 100, offset: 820},
+        {length: 100, offset: 930},
+      ];
+
+      expect(
+        elementsThatOverlapOffsets(
+          [105, 215, 600, 820, 925],
+          keyedProps(cells.length),
+          measuredCells(cells),
+        ),
+      ).toEqual([1, undefined, undefined, undefined, 3] as Array<?number>);
+    });
+
+    it('expects a space as large as the smaller one next to it', () => {
+      // Spaces of 10, 190, 220, 190 and 10
+      const moved = [0, 110, 400, 720, 1010, 1120].map(offset => ({
+        length: 100,
+        offset,
+      }));
+      expect(
+        elementsThatOverlapOffsets(
+          [300, 600, 900, 1115],
+          keyedProps(moved.length),
+          measuredCells(moved),
+        ),
+      ).toEqual([undefined, undefined, undefined, 5] as Array<?number>);
+
+      // The second cell became longer, and the third one has not moved yet.
+      const overlapping = [
+        {length: 100, offset: 0},
+        {length: 200, offset: 110},
+        {length: 100, offset: 220},
+        {length: 100, offset: 330},
+        {length: 100, offset: 440},
+      ];
+      expect(
+        elementsThatOverlapOffsets(
+          [325],
+          keyedProps(overlapping.length),
+          measuredCells(overlapping),
+        ),
+      ).toEqual([3]);
+    });
+
+    it('ignores sticky headers, whose offset is always 0', () => {
+      const cells = [
+        {length: 100, offset: 500},
+        {length: 40, offset: 0},
+        {length: 100, offset: 660},
+        {length: 100, offset: 770},
+        {length: 100, offset: 880},
+      ];
+      expect(
+        elementsThatOverlapOffsets(
+          [765, 875],
+          keyedProps(cells.length),
+          measuredCells(cells),
+        ),
+      ).toEqual([3, 4]);
+
+      const moved = [...cells.slice(0, 3), {length: 100, offset: 900}, null];
+      expect(
+        elementsThatOverlapOffsets(
+          [800],
+          keyedProps(moved.length),
+          measuredCells(moved),
+        ),
+      ).toEqual([]);
+    });
+
+    it('finds nothing in a list of two cells', () => {
+      const cells = [
+        {length: 100, offset: 50},
+        {length: 100, offset: 160},
+      ];
+
+      expect(
+        elementsThatOverlapOffsets(
+          [155],
+          keyedProps(cells.length),
+          measuredCells(cells),
+        ),
+      ).toEqual([]);
+    });
+
+    it('finds nothing if one of them was never measured', () => {
+      const cells = [
+        {length: 100, offset: 0},
+        {length: 100, offset: 100},
+        null,
+        {length: 100, offset: 300.5},
+      ];
+
+      expect(
+        elementsThatOverlapOffsets(
+          [250, 300.25],
+          keyedProps(cells.length),
+          measuredCells(cells),
+        ),
+      ).toEqual([2]);
+    });
+  });
 });
 
 function fakeProps(length: number): CellMetricProps {
@@ -130,6 +294,31 @@ function fakeProps(length: number): CellMetricProps {
     },
     getItemCount: () => length,
   };
+}
+
+function keyedProps(length: number): CellMetricProps {
+  return {
+    data: null,
+    getItem: (_, index) => ({key: String(index)}),
+    getItemCount: () => length,
+  };
+}
+
+function measuredCells(
+  cells: ReadonlyArray<?{length: number, offset: number}>,
+): ListMetricsAggregator {
+  const listMetrics = new ListMetricsAggregator();
+  cells.forEach((cell, index) => {
+    if (cell != null) {
+      listMetrics.notifyCellLayout({
+        cellIndex: index,
+        cellKey: String(index),
+        layout: {x: 0, y: cell.offset, width: 100, height: cell.length},
+        orientation: {horizontal: false, rtl: false},
+      });
+    }
+  });
+  return listMetrics;
 }
 
 describe('computeWindowedRenderLimits', function () {
@@ -290,5 +479,42 @@ describe('computeWindowedRenderLimits', function () {
       scrollMetrics,
     );
     expect(result).toEqual({first: 0, last: 4});
+  });
+
+  it('keeps the window when its edges are in the gap between two cells', function () {
+    const cells = Array.from({length: 100}, (_, index) => ({
+      length: 100,
+      offset: 120 * index,
+    }));
+
+    expect(
+      computeWindowedRenderLimits(
+        keyedProps(cells.length),
+        10,
+        3,
+        {first: 37, last: 49},
+        measuredCells(cells),
+        // All four edges are at 110 after the start of a cell.
+        {...defaultScrollMetrics, offset: 120 * 40 + 110, visibleLength: 480},
+      ),
+    ).toEqual({first: 37, last: 49});
+  });
+
+  it('keeps a window of a single cell that starts in the gap before it', function () {
+    const cells = Array.from({length: 100}, (_, index) => ({
+      length: 100,
+      offset: 120 * index,
+    }));
+
+    expect(
+      computeWindowedRenderLimits(
+        keyedProps(cells.length),
+        10,
+        1,
+        {first: 7, last: 7},
+        measuredCells(cells),
+        {...defaultScrollMetrics, offset: 120 * 7 - 10, visibleLength: 100},
+      ),
+    ).toEqual({first: 7, last: 7});
   });
 });

@@ -11,14 +11,58 @@
 'use strict';
 
 import type ListMetricsAggregator from './ListMetricsAggregator';
-import type {CellMetricProps} from './ListMetricsAggregator';
+import type {CellMetricProps, CellMetrics} from './ListMetricsAggregator';
 
 import {ReactNativeFeatureFlags} from 'react-native/react-private-interface';
+
+function spaceBetween(cell: CellMetrics, next: CellMetrics): number {
+  return next.offset - (cell.offset + cell.length);
+}
+
+/**
+ * Whether the space before a cell belongs to the layout of the list. If it is larger than the
+ * spaces next to it, cells have moved since the unmounted ones were measured, and other cells may be
+ * there now.
+ */
+function isRegularSpace(
+  index: number,
+  props: CellMetricProps,
+  listMetrics: ListMetricsAggregator,
+): boolean {
+  if (props.getItemLayout != null) {
+    return true;
+  }
+  const itemCount = props.getItemCount(props.data);
+  const [beforePrevious, previous, cell, next] = [
+    index - 2,
+    index - 1,
+    index,
+    index + 1,
+  ].map(ii =>
+    ii >= 0 && ii < itemCount ? listMetrics.getCellMetrics(ii, props) : null,
+  );
+  if (previous == null || cell == null) {
+    return false;
+  }
+
+  const spacesNextToIt = [];
+  // A sticky header has the offset 0 wherever it is.
+  if (beforePrevious != null && (index === 2 || beforePrevious.offset !== 0)) {
+    spacesNextToIt.push(spaceBetween(beforePrevious, previous));
+  }
+  if (next != null) {
+    spacesNextToIt.push(spaceBetween(cell, next));
+  }
+  const usualSpaces = spacesNextToIt.filter(space => space >= 0);
+  const usualSpace = usualSpaces.length > 0 ? Math.min(...usualSpaces) : 0;
+  // Cells are rounded to pixels, which changes every space by less than 1.
+  return spaceBetween(previous, cell) <= usualSpace + 1;
+}
 
 /**
  * Used to find the indices of the frames that overlap the given offsets. Useful for finding the
  * items that bound different windows of content, such as the visible area or the buffered overscan
- * area.
+ * area. For an offset in the space between two frames, this is the second one.
  */
 export function elementsThatOverlapOffsets(
   offsets: Array<number>,
@@ -52,6 +96,17 @@ export function elementsThatOverlapOffsets(
         result[offsetIndex] = mid;
         break;
       }
+    }
+
+    // Cells can have a `gap`, `getItemLayout` can leave separators out of the length, and rounding
+    // leaves tiny holes, for example between pages that are as high as the list.
+    if (
+      result[offsetIndex] == null &&
+      left > 0 &&
+      left < itemCount &&
+      isRegularSpace(left, props, listMetrics)
+    ) {
+      result[offsetIndex] = left;
     }
   }
 
