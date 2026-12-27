@@ -501,3 +501,91 @@ TEST(TextLayoutManagerTest, preparedCacheReusesNaNShadowOffsets) {
   EXPECT_EQ(cache.get(PreparedTextCacheKey{}, prepare), 2);
   EXPECT_EQ(cache.get(first, prepare), 3);
 }
+
+namespace {
+
+AttributedString textWithFragments(int count, const std::string& string) {
+  AttributedString text;
+  for (int i = 0; i < count; i++) {
+    text.appendFragment(
+        {.string = string,
+         .textAttributes = TextAttributes::defaultTextAttributes()});
+  }
+  return text;
+}
+
+} // namespace
+
+TEST(TextLayoutManagerTest, measureCacheKeepsAsManyOrdinaryTextsAsItsSize) {
+  // The second size is just above the one of texts without a weight.
+  for (const size_t textLength : {1'000, 34'000}) {
+    TextMeasureCache cache;
+    int measurements = 0;
+    for (int pass = 0; pass < 2; pass++) {
+      for (size_t i = 0; i < kSimpleThreadSafeCacheSizeCap; i++) {
+        auto string = "Row " + std::to_string(i);
+        string.resize(textLength, 'a');
+        cache.get({.attributedString = textWithFragments(1, string)}, [&] {
+          measurements++;
+          return TextMeasurement{};
+        });
+      }
+    }
+    EXPECT_EQ(measurements, kSimpleThreadSafeCacheSizeCap);
+  }
+}
+
+TEST(TextLayoutManagerTest, measureCacheLimitsMemoryOfGrowingText) {
+  TextMeasureCache cache;
+  const auto isCached = [&](const AttributedString& text) {
+    bool isCached = true;
+    cache.get({.attributedString = text}, [&] {
+      isCached = false;
+      return TextMeasurement{};
+    });
+    return isCached;
+  };
+  const auto message = textWithFragments(50, "Message");
+  EXPECT_FALSE(isCached(message));
+  const int versions = 500;
+  for (int version = 1; version <= versions; version++) {
+    EXPECT_FALSE(isCached(textWithFragments(version, "const answer = 42;")));
+  }
+
+  // Other texts stay in the cache.
+  EXPECT_TRUE(isCached(message));
+
+  // The newest versions are cached, as many as fit into the limit.
+  size_t weight = 0;
+  int cachedVersions = 0;
+  for (int version = versions; version > 0; version--) {
+    const auto text = textWithFragments(version, "const answer = 42;");
+    weight += TextCacheWeight{}(text);
+    if (!isCached(text)) {
+      break;
+    }
+    EXPECT_LE(weight, TextCacheWeight::maxWeight);
+    cachedVersions++;
+  }
+  EXPECT_GT(weight, TextCacheWeight::maxWeight);
+  EXPECT_GT(cachedVersions, 1);
+  EXPECT_LT(cachedVersions, versions / 10);
+}
+
+TEST(TextLayoutManagerTest, textCacheWeightCountsMemoryAbove32KB) {
+  const auto weight = [](int count, const std::string& string) {
+    const auto text = textWithFragments(count, string);
+    EXPECT_EQ(
+        TextCacheWeight{}(TextMeasureCacheKey{.attributedString = text}),
+        TextCacheWeight{}(text));
+    return TextCacheWeight{}(text);
+  };
+
+  const auto fragmentSize = sizeof(AttributedString::Fragment);
+  EXPECT_EQ(weight(0, ""), 0);
+  EXPECT_EQ(weight(50, "abc"), 0);
+  EXPECT_EQ(weight(100, "abc"), 100 * (fragmentSize + 3) - 32'768);
+  EXPECT_EQ(weight(1, std::string(32'767 - fragmentSize, 'a')), 0);
+  EXPECT_EQ(weight(1, std::string(32'768 - fragmentSize, 'a')), 0);
+  EXPECT_EQ(weight(1, std::string(32'769 - fragmentSize, 'a')), 1);
+}

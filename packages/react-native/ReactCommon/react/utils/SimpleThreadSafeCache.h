@@ -10,6 +10,8 @@
 #include <react/cxxstableapi/FrameworksGuard.h>
 
 #include <concepts>
+#include <iterator>
+#include <limits>
 #include <list>
 #include <memory>
 #include <mutex>
@@ -21,12 +23,28 @@ template <typename GeneratorT, typename ValueT>
 concept CacheGeneratorFunction = std::invocable<GeneratorT> && std::same_as<std::invoke_result_t<GeneratorT>, ValueT>;
 
 /*
+ * For a cache that only limits the number of its entries.
+ */
+struct UnlimitedCacheWeight {
+  static constexpr size_t maxWeight = std::numeric_limits<size_t>::max();
+
+  size_t operator()(const auto & /*key*/) const
+  {
+    return 0;
+  }
+};
+
+/*
  * Simple thread-safe LRU cache.
+ *
+ * Evicts an entry when there are more than `maxSize` of them. Also evicts entries
+ * with a weight when all keys together weigh more than `WeightT::maxWeight`, but
+ * never the newest entry.
  *
  * TODO T228961279: The maxSize template parameter should be removed, since it
  * may be overriden by the constructor.
  */
-template <typename KeyT, typename ValueT, int maxSize>
+template <typename KeyT, typename ValueT, int maxSize, typename WeightT = UnlimitedCacheWeight>
 class SimpleThreadSafeCache {
  public:
   SimpleThreadSafeCache() : maxSize_(maxSize) {}
@@ -83,6 +101,7 @@ class SimpleThreadSafeCache {
   struct Entry {
     KeyT key;
     ValueT value;
+    size_t weight;
   };
 
   // The map points at the keys in the entries, so that each key is stored once.
@@ -111,19 +130,33 @@ class SimpleThreadSafeCache {
       return *it->second;
     }
 
-    auto entry = std::make_shared<const Entry>(Entry{.key = key, .value = generator()});
+    auto entry = std::make_shared<const Entry>(Entry{.key = key, .value = generator(), .weight = WeightT{}(key)});
     // Add new entry to front of list and map
     list_.push_front(entry);
     map_.emplace(&entry->key, list_.begin());
+    weight_ += entry->weight;
     if (list_.size() > maxSize_) {
       // Evict least recently used item (back of list)
-      map_.erase(&list_.back()->key);
-      list_.pop_back();
+      evict(std::prev(list_.end()));
+    }
+    // Evict least recently used items with a weight, but not the new entry
+    for (auto it = list_.end(); weight_ > WeightT::maxWeight && it != std::next(list_.begin());) {
+      if ((*--it)->weight > 0) {
+        it = evict(it);
+      }
     }
     return entry;
   }
 
+  iterator evict(iterator it) const
+  {
+    weight_ -= (*it)->weight;
+    map_.erase(&(*it)->key);
+    return list_.erase(it);
+  }
+
   size_t maxSize_;
+  mutable size_t weight_{0};
   mutable std::mutex mutex_;
   mutable std::list<std::shared_ptr<const Entry>> list_;
   mutable std::unordered_map<const KeyT *, iterator, KeyHash, KeyEqual> map_;

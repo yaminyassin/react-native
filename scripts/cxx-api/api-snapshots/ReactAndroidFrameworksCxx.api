@@ -535,7 +535,7 @@ using facebook::react::HostPlatformTouch = facebook::react::BaseTouch;
 using facebook::react::HostPlatformViewEventEmitter = facebook::react::BaseViewEventEmitter;
 using facebook::react::ImageSources = std::vector<facebook::react::ImageSource>;
 using facebook::react::LayoutConformanceComponentDescriptor = facebook::react::ConcreteComponentDescriptor<facebook::react::LayoutConformanceShadowNode>;
-using facebook::react::LineMeasureCache = facebook::react::SimpleThreadSafeCache<facebook::react::LineMeasureCacheKey, facebook::react::LinesMeasurements, facebook::react::kSimpleThreadSafeCacheSizeCap>;
+using facebook::react::LineMeasureCache = facebook::react::SimpleThreadSafeCache<facebook::react::LineMeasureCacheKey, facebook::react::LinesMeasurements, facebook::react::kSimpleThreadSafeCacheSizeCap, facebook::react::TextCacheWeight>;
 using facebook::react::LinesMeasurements = std::vector<facebook::react::LineMeasurement>;
 using facebook::react::Logger = std::function<void(const std::string& message, unsigned int logLevel)>;
 using facebook::react::ModalHostViewSupportedOrientationsMask = uint32_t;
@@ -583,7 +583,7 @@ using facebook::react::TelemetryTimePoint = facebook::react::TelemetryClock::tim
 using facebook::react::TextComponentDescriptor = facebook::react::ConcreteComponentDescriptor<facebook::react::TextShadowNode>;
 using facebook::react::TextEventEmitter = facebook::react::TouchEventEmitter;
 using facebook::react::TextLayoutManagerExtended = facebook::react::detail::TextLayoutManagerExtended<facebook::react::TextLayoutManager>;
-using facebook::react::TextMeasureCache = facebook::react::SimpleThreadSafeCache<facebook::react::TextMeasureCacheKey, facebook::react::TextMeasurement, facebook::react::kSimpleThreadSafeCacheSizeCap>;
+using facebook::react::TextMeasureCache = facebook::react::SimpleThreadSafeCache<facebook::react::TextMeasureCacheKey, facebook::react::TextMeasurement, facebook::react::kSimpleThreadSafeCacheSizeCap, facebook::react::TextCacheWeight>;
 using facebook::react::TimePointFunction = std::chrono::steady_clock::time_point(*)();
 using facebook::react::TimerHandle = int;
 using facebook::react::TimerManagerDelegate = facebook::react::PlatformTimerRegistry;
@@ -6797,6 +6797,13 @@ struct facebook::react::Task : public facebook::jsi::NativeState {
   public Task(facebook::react::SchedulerPriority priority, facebook::react::RawCallback&& callback, facebook::react::HighResTimeStamp expirationTime);
 }
 
+struct facebook::react::TextCacheWeight {
+  public size_t operator()(const auto& key) const;
+  public size_t operator()(const facebook::react::AttributedString& attributedString) const;
+  public static constexpr size_t maxWeight;
+  public static constexpr size_t maxWeightlessTextSize;
+}
+
 struct facebook::react::TextEffectInfo {
   public bool operator==(const facebook::react::TextEffectInfo&) const = default;
   public folly::dynamic props;
@@ -6874,6 +6881,11 @@ struct facebook::react::URLBackgroundImage {
   public facebook::react::Float intrinsicWidth;
   public folly::dynamic toDynamic() const;
   public std::string uri;
+}
+
+struct facebook::react::UnlimitedCacheWeight {
+  public size_t operator()(const auto&) const;
+  public static constexpr size_t maxWeight;
 }
 
 struct facebook::react::ValueUnit {
@@ -7099,7 +7111,7 @@ template <typename F>
 class facebook::react::SyncCallback {
 }
 
-template <typename KeyT, typename ValueT, int maxSize>
+template <typename KeyT, typename ValueT, int maxSize, typename WeightT = facebook::react::UnlimitedCacheWeight>
 class facebook::react::SimpleThreadSafeCache {
   public SimpleThreadSafeCache();
   public SimpleThreadSafeCache(unsigned long size);
