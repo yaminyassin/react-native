@@ -46,6 +46,16 @@ int32_t getUniqueId()
   return counter++;
 }
 
+/**
+ * Whether the module loads data or images, or stores the data. They share a queue because they rely on the order of
+ * calls: a blob is stored before a request sends it or a file reader reads it, and released afterwards.
+ */
+bool isNetworkingModule(std::string_view moduleName)
+{
+  return moduleName == "Networking" || moduleName == "BlobModule" || moduleName == "FileReaderModule" ||
+      moduleName == "ImageLoader";
+}
+
 class ModuleHolder {
  private:
   const int32_t moduleId_;
@@ -217,6 +227,9 @@ Class getFallbackClassFromName(const char *name)
   RCTDevMenuConfigurationDecorator *_devMenuConfigurationDecorator;
 
   dispatch_queue_t _sharedModuleQueue;
+
+  // All responses and images arrive on this queue, so a slow method of another module must not block it.
+  dispatch_queue_t _networkingModuleQueue;
 }
 
 - (instancetype)initWithBridgeProxy:(RCTBridgeProxy *)bridgeProxy
@@ -232,6 +245,8 @@ Class getFallbackClassFromName(const char *name)
     _bridgeModuleDecorator = bridgeModuleDecorator;
     _invalidating = false;
     _sharedModuleQueue = dispatch_queue_create("com.meta.react.turbomodulemanager.queue", DISPATCH_QUEUE_SERIAL);
+    _networkingModuleQueue =
+        dispatch_queue_create("com.meta.react.turbomodulemanager.networking-queue", DISPATCH_QUEUE_SERIAL);
     _devMenuConfigurationDecorator = devMenuConfigurationDecorator;
 
 #ifndef RCT_REMOVE_LEGACY_MODULE_INTEROP
@@ -668,7 +683,7 @@ Class getFallbackClassFromName(const char *name)
    * following if condition's block.
    */
   if (!methodQueue) {
-    methodQueue = _sharedModuleQueue;
+    methodQueue = isNetworkingModule(moduleName) ? _networkingModuleQueue : _sharedModuleQueue;
 
     if (moduleHasMethodQueueGetter) {
       /**
