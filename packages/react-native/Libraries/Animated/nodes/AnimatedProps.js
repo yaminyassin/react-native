@@ -176,6 +176,8 @@ export default class AnimatedProps extends AnimatedNode {
         } else {
           props[key] = flatStaticStyle;
         }
+      } else if (typeof maybeNode !== 'object' || maybeNode === null) {
+        continue;
       } else if (maybeNode instanceof AnimatedNode) {
         props[key] = maybeNode.__getValue();
       } else if (maybeNode instanceof AnimatedEvent) {
@@ -194,7 +196,11 @@ export default class AnimatedProps extends AnimatedNode {
       const key = keys[ii];
       const value = this._props[key];
 
-      if (value instanceof AnimatedEvent && value.__isNative) {
+      if (
+        typeof value === 'object' &&
+        value instanceof AnimatedEvent &&
+        value.__isNative
+      ) {
         tuples.push([key, value]);
       }
     }
