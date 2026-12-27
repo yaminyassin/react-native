@@ -1232,7 +1232,10 @@ void FabricMountingManager::destroyUnmountedShadowNode(
 
 void FabricMountingManager::maybePreallocateShadowNode(
     const ShadowNode& shadowNode) {
-  if (!shadowNode.getTraits().check(ShadowNodeTraits::Trait::FormsView)) {
+  // A node that is always flattened (`display: contents`) is never mounted, so
+  // nothing would delete its view.
+  if (!shadowNode.getTraits().check(ShadowNodeTraits::Trait::FormsView) ||
+      shadowNode.getTraits().check(ShadowNodeTraits::Trait::ForceFlattenView)) {
     return;
   }
 
