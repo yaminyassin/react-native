@@ -11,8 +11,10 @@
 #import <React/RCTLog.h>
 #import <React/RCTUtils.h>
 #import <React/RCTViewComponentView.h>
+#import <react/featureflags/ReactNativeFeatureFlags.h>
 
 #import "RCTConversions.h"
+#import "RCTPointerSampler.h"
 #import "RCTSurfacePointerHandler+Internal.h"
 #import "RCTTouchableComponentViewProtocol.h"
 
@@ -155,6 +157,7 @@ struct PointerHasher {
   RCTIdentifierPool<17> _identifierPool;
 
   RCTSurfacePointerHandler *_pointerHandler;
+  RCTPointerSampler *_pointerSampler;
 }
 
 - (instancetype)init
@@ -170,7 +173,9 @@ struct PointerHasher {
 
     self.delegate = self;
 
-    if (RCTGetDispatchW3CPointerEvents()) {
+    if (ReactNativeFeatureFlags::enableSharedPointerEventsBackend()) {
+      _pointerSampler = [RCTPointerSampler new];
+    } else if (RCTGetDispatchW3CPointerEvents()) {
       _pointerHandler = [[RCTSurfacePointerHandler alloc] init];
     }
   }
@@ -190,6 +195,7 @@ RCT_NOT_IMPLEMENTED(-(instancetype)initWithTarget : (id)target action : (SEL)act
   if (_pointerHandler != nil) {
     [_pointerHandler attachToView:view];
   }
+  [_pointerSampler attachToView:view];
 }
 
 - (void)detachFromView:(UIView *)view
@@ -203,6 +209,13 @@ RCT_NOT_IMPLEMENTED(-(instancetype)initWithTarget : (id)target action : (SEL)act
   if (_pointerHandler != nil) {
     [_pointerHandler detachFromView:view];
   }
+  [_pointerSampler detachFromView:view];
+}
+
+- (void)setViewOriginOffset:(CGPoint)viewOriginOffset
+{
+  _viewOriginOffset = viewOriginOffset;
+  _pointerSampler.viewOriginOffset = viewOriginOffset;
 }
 
 - (void)_registerTouches:(NSSet<UITouch *> *)touches

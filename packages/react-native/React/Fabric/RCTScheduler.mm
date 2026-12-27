@@ -13,6 +13,7 @@
 #import <react/featureflags/ReactNativeFeatureFlags.h>
 #import <react/renderer/animations/LayoutAnimationDriver.h>
 #import <react/renderer/componentregistry/ComponentDescriptorFactory.h>
+#import <react/renderer/pointerevents/PointerEventsBackend.h>
 #import <react/renderer/scheduler/Scheduler.h>
 #import <react/renderer/scheduler/SchedulerDelegate.h>
 #import <react/utils/RunLoopObserver.h>
@@ -215,6 +216,13 @@ class RCTAnimationChoreographer : public AnimationChoreographer {
 
     _scheduler = std::make_unique<Scheduler>(
         toolbox, (_animationDriver ? _animationDriver.get() : nullptr), _delegateProxy.get());
+
+#if !TARGET_OS_TV
+    if (auto pointerEventsBackend = _scheduler->getUIManager()->getPointerEventsBackend()) {
+      // UIKit does not say how many touches the screen can tell apart. This is what Safari reports.
+      pointerEventsBackend->setMaxTouchPoints(NSProcessInfo.processInfo.isMacCatalystApp ? 0 : 5);
+    }
+#endif
   }
 
   return self;
