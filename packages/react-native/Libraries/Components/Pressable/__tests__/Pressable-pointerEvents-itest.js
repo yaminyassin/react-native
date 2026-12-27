@@ -23,19 +23,25 @@ import {Pressable} from 'react-native';
 describe('<Pressable> (hover with pointer events)', () => {
   /**
    * Moves over a pressable with these handlers and off it again, and returns
-   * the names of the handlers that were called.
+   * the names of the handlers that were called. It is rendered with the handlers
+   * of `before` first.
    */
-  function hoverOver(names: ReadonlyArray<string>): Array<string> {
+  function hoverOver(
+    names: ReadonlyArray<string>,
+    before: ReadonlyArray<string> = names,
+  ): Array<string> {
     const ref = createRef<HostInstance>();
     const calls: Array<string> = [];
-    const props: PressableProps = Object.fromEntries(
-      names.map(name => [name, () => calls.push(name)]),
-    );
 
     const root = Fantom.createRoot();
-    Fantom.runTask(() => {
-      root.render(<Pressable ref={ref} {...props} />);
-    });
+    for (const current of [before, names]) {
+      const props: PressableProps = Object.fromEntries(
+        current.map(name => [name, () => calls.push(name)]),
+      );
+      Fantom.runTask(() => {
+        root.render(<Pressable ref={ref} {...props} />);
+      });
+    }
 
     const element = nullthrows(ref.current);
     Fantom.dispatchNativeEvent(element, 'onPointerEnter');
@@ -69,6 +75,35 @@ describe('<Pressable> (hover with pointer events)', () => {
       'onPointerEnter',
       'onHoverOut',
     ]);
+  });
+
+  it('calls the handlers of the last render', () => {
+    const pointer = ['onPointerEnter', 'onPointerLeave'];
+    const hover = ['onHoverIn', 'onHoverOut'];
+    const both = [
+      'onPointerEnter',
+      'onHoverIn',
+      'onPointerLeave',
+      'onHoverOut',
+    ];
+    const all: ReadonlyArray<ReadonlyArray<string>> = [
+      [],
+      ['onHoverIn'],
+      ['onHoverOut'],
+      hover,
+      pointer,
+      both,
+    ];
+
+    for (const before of all) {
+      for (const names of all) {
+        expect([before, names, hoverOver(names, before)]).toEqual([
+          before,
+          names,
+          names,
+        ]);
+      }
+    }
   });
 
   it('calls the hover callbacks when pointer handlers throw', () => {

@@ -11,6 +11,7 @@
 import Pressability, {
   type EventHandlers,
   type PressabilityConfig,
+  getEventHandlersForRender,
 } from './Pressability';
 import {useInsertionEffect, useRef} from 'react';
 
@@ -56,5 +57,10 @@ export default function usePressability(
     }
   }, [pressability]);
 
-  return pressability == null ? null : pressability.getEventHandlers();
+  if (pressability == null) {
+    return null;
+  }
+  return config == null
+    ? pressability.getEventHandlers()
+    : getEventHandlersForRender(pressability, config);
 }
