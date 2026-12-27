@@ -12,8 +12,15 @@
 
 import type ListMetricsAggregator from './ListMetricsAggregator';
 import type {CellMetricProps, CellMetrics} from './ListMetricsAggregator';
+import type {VirtualizedListProps} from './VirtualizedListProps';
 
 import {ReactNativeFeatureFlags} from 'react-native/react-private-interface';
+
+export type WindowProps = {
+  ...CellMetricProps,
+  stickyHeaderIndices?: VirtualizedListProps['stickyHeaderIndices'],
+  ...
+};
 
 function spaceBetween(cell: CellMetrics, next: CellMetrics): number {
   return next.offset - (cell.offset + cell.length);
@@ -26,11 +33,17 @@ function spaceBetween(cell: CellMetrics, next: CellMetrics): number {
  */
 function isRegularSpace(
   index: number,
-  props: CellMetricProps,
+  props: WindowProps,
   listMetrics: ListMetricsAggregator,
 ): boolean {
   if (props.getItemLayout != null) {
     return true;
+  }
+  // A sticky header is measured at the offset 0 wherever it is. While it is the last measured cell,
+  // the list seems to end above the window, and all visible cells get unmounted. This happens less
+  // often if the list renders all of its cells.
+  if (props.stickyHeaderIndices?.some(ii => ii > 0)) {
+    return false;
   }
   const itemCount = props.getItemCount(props.data);
   const [beforePrevious, previous, cell, next] = [
@@ -46,8 +59,7 @@ function isRegularSpace(
   }
 
   const spacesNextToIt = [];
-  // A sticky header has the offset 0 wherever it is.
-  if (beforePrevious != null && (index === 2 || beforePrevious.offset !== 0)) {
+  if (beforePrevious != null) {
     spacesNextToIt.push(spaceBetween(beforePrevious, previous));
   }
   if (next != null) {
@@ -66,7 +78,7 @@ function isRegularSpace(
  */
 export function elementsThatOverlapOffsets(
   offsets: Array<number>,
-  props: CellMetricProps,
+  props: WindowProps,
   listMetrics: ListMetricsAggregator,
   zoomScale: number = 1,
 ): Array<number> {
@@ -149,7 +161,7 @@ export function newRangeCount(
  * biased in the direction of scroll.
  */
 export function computeWindowedRenderLimits(
-  props: CellMetricProps,
+  props: WindowProps,
   maxToRenderPerBatch: number,
   windowSize: number,
   prev: {

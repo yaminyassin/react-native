@@ -10,7 +10,7 @@
 
 'use strict';
 
-import type {CellMetricProps} from '../ListMetricsAggregator';
+import type {WindowProps} from '../VirtualizeUtils';
 
 import ListMetricsAggregator from '../ListMetricsAggregator';
 import {
@@ -226,30 +226,28 @@ describe('elementsThatOverlapOffsets', function () {
       ).toEqual([3]);
     });
 
-    it('ignores sticky headers, whose offset is always 0', () => {
-      const cells = [
-        {length: 100, offset: 500},
-        {length: 40, offset: 0},
-        {length: 100, offset: 660},
-        {length: 100, offset: 770},
-        {length: 100, offset: 880},
-      ];
-      expect(
+    it('finds nothing in a list with sticky headers after the first cell', () => {
+      const cells = Array.from({length: 5}, (_, index) => ({
+        length: 100,
+        offset: 110 * index,
+      }));
+      const find = (props: Partial<WindowProps>) =>
         elementsThatOverlapOffsets(
-          [765, 875],
-          keyedProps(cells.length),
+          [105, 215],
+          {...keyedProps(cells.length), ...props},
           measuredCells(cells),
-        ),
-      ).toEqual([3, 4]);
+        );
 
-      const moved = [...cells.slice(0, 3), {length: 100, offset: 900}, null];
-      expect(
-        elementsThatOverlapOffsets(
-          [800],
-          keyedProps(moved.length),
-          measuredCells(moved),
-        ),
-      ).toEqual([]);
+      expect(find({stickyHeaderIndices: [0]})).toEqual([1, 2]);
+      expect(find({stickyHeaderIndices: [0, 3]})).toEqual([]);
+      // These offsets are not measured, so they are right for sticky headers too.
+      const getItemLayout = (_: unknown, index: number) => ({
+        index,
+        ...cells[index],
+      });
+      expect(find({stickyHeaderIndices: [0, 3], getItemLayout})).toEqual([
+        1, 2,
+      ]);
     });
 
     it('finds nothing in a list of two cells', () => {
@@ -286,7 +284,7 @@ describe('elementsThatOverlapOffsets', function () {
   });
 });
 
-function fakeProps(length: number): CellMetricProps {
+function fakeProps(length: number): WindowProps {
   return {
     data: new Array<void>(length).fill({} as $FlowFixMe),
     getItem() {
@@ -296,7 +294,7 @@ function fakeProps(length: number): CellMetricProps {
   };
 }
 
-function keyedProps(length: number): CellMetricProps {
+function keyedProps(length: number): WindowProps {
   return {
     data: null,
     getItem: (_, index) => ({key: String(index)}),
@@ -322,7 +320,7 @@ function measuredCells(
 }
 
 describe('computeWindowedRenderLimits', function () {
-  const defaultProps: Partial<CellMetricProps> = {
+  const defaultProps: Partial<WindowProps> = {
     getItemCount: () => 10,
     getItem: (_, index) => ({key: `test_${index}`}),
     getItemLayout: (_, index) => {
