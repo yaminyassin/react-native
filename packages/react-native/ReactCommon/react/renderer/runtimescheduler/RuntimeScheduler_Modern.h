@@ -14,8 +14,8 @@
 #include <react/renderer/runtimescheduler/Task.h>
 #include <atomic>
 #include <memory>
+#include <mutex>
 #include <queue>
-#include <shared_mutex>
 
 namespace facebook::react {
 
@@ -173,8 +173,12 @@ class RuntimeScheduler_Modern final : public RuntimeSchedulerBase {
 
   /**
    * This protects the access to `taskQueue_` and `isevent loopScheduled_`.
+   *
+   * It is not a `std::shared_mutex`, because that one does not know which thread holds it. When the
+   * main thread waits for a thread with a low priority, iOS then cannot raise the priority of that
+   * thread, and the wait can take seconds on a busy phone.
    */
-  mutable std::shared_mutex schedulingMutex_;
+  mutable std::mutex schedulingMutex_;
 
   const RuntimeExecutor runtimeExecutor_;
   SchedulerPriority currentPriority_{SchedulerPriority::NormalPriority};
