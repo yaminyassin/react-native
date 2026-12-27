@@ -11,6 +11,7 @@
 
 #include <concepts>
 #include <list>
+#include <memory>
 #include <mutex>
 #include <unordered_map>
 
@@ -39,20 +40,25 @@ class SimpleThreadSafeCache {
    */
   ValueT get(const KeyT &key, CacheGeneratorFunction<ValueT> auto generator) const
   {
-    return getMapIterator(key, std::move(generator))->second->second;
+    return getEntry(key, std::move(generator))->value;
   }
 
   /*
    * Returns pointers to both the key and value from the map with a given key.
    * If the value wasn't found in the cache, constructs the value using given
    * generator function, stores it inside a cache and returns it.
+   * The pointers stay valid when another thread evicts the entry.
    * Can be called from any thread.
    */
-  std::pair<const KeyT *, const ValueT *> getWithKey(const KeyT &key, CacheGeneratorFunction<ValueT> auto generator)
-      const
+  std::pair<std::shared_ptr<const KeyT>, std::shared_ptr<const ValueT>> getWithKey(
+      const KeyT &key,
+      CacheGeneratorFunction<ValueT> auto generator) const
   {
-    auto it = getMapIterator(key, std::move(generator));
-    return std::make_pair(&it->first, &it->second->second);
+    auto entry = getEntry(key, std::move(generator));
+    return {
+        std::shared_ptr<const KeyT>{entry, &entry->key},
+        std::shared_ptr<const ValueT>{entry, &entry->value},
+    };
   }
 
   /*
@@ -64,45 +70,63 @@ class SimpleThreadSafeCache {
   {
     std::lock_guard<std::mutex> lock(mutex_);
 
-    if (auto it = map_.find(key); it != map_.end()) {
+    if (auto it = map_.find(&key); it != map_.end()) {
       // Move accessed item to front of list
       list_.splice(list_.begin(), list_, it->second);
-      return it->second->second;
+      return (*it->second)->value;
     }
 
     return ValueT{};
   }
 
  private:
-  using EntryT = std::pair<KeyT, ValueT>;
-  using iterator = typename std::list<EntryT>::iterator;
+  struct Entry {
+    KeyT key;
+    ValueT value;
+  };
 
-  auto getMapIterator(const KeyT &key, CacheGeneratorFunction<ValueT> auto generator) const
+  // The map points at the keys in the entries, so that each key is stored once.
+  struct KeyHash {
+    size_t operator()(const KeyT *key) const
+    {
+      return std::hash<KeyT>{}(*key);
+    }
+  };
+  struct KeyEqual {
+    bool operator()(const KeyT *lhs, const KeyT *rhs) const
+    {
+      return *lhs == *rhs;
+    }
+  };
+
+  using iterator = typename std::list<std::shared_ptr<const Entry>>::iterator;
+
+  std::shared_ptr<const Entry> getEntry(const KeyT &key, CacheGeneratorFunction<ValueT> auto generator) const
   {
     std::lock_guard<std::mutex> lock(mutex_);
 
-    if (auto it = map_.find(key); it != map_.end()) {
+    if (auto it = map_.find(&key); it != map_.end()) {
       // Move accessed item to front of list
       list_.splice(list_.begin(), list_, it->second);
-      return it;
+      return *it->second;
     }
 
-    auto value = generator();
-    // Add new value to front of list and map
-    list_.emplace_front(key, value);
-    auto [it, _] = map_.insert_or_assign(key, list_.begin());
+    auto entry = std::make_shared<const Entry>(Entry{.key = key, .value = generator()});
+    // Add new entry to front of list and map
+    list_.push_front(entry);
+    map_.emplace(&entry->key, list_.begin());
     if (list_.size() > maxSize_) {
       // Evict least recently used item (back of list)
-      map_.erase(list_.back().first);
+      map_.erase(&list_.back()->key);
       list_.pop_back();
     }
-    return it;
+    return entry;
   }
 
   size_t maxSize_;
   mutable std::mutex mutex_;
-  mutable std::list<EntryT> list_;
-  mutable std::unordered_map<KeyT, iterator> map_;
+  mutable std::list<std::shared_ptr<const Entry>> list_;
+  mutable std::unordered_map<const KeyT *, iterator, KeyHash, KeyEqual> map_;
 };
 
 } // namespace facebook::react

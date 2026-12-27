@@ -7105,7 +7105,7 @@ class facebook::react::SimpleThreadSafeCache {
   public SimpleThreadSafeCache(unsigned long size);
   public ValueT get(const KeyT& key, facebook::react::CacheGeneratorFunction<ValueT> auto generator) const;
   public std::optional<ValueT> get(const KeyT& key) const;
-  public std::pair<const KeyT*, const ValueT*> getWithKey(const KeyT& key, facebook::react::CacheGeneratorFunction<ValueT> auto generator) const;
+  public std::pair<std::shared_ptr<const KeyT>, std::shared_ptr<const ValueT>> getWithKey(const KeyT& key, facebook::react::CacheGeneratorFunction<ValueT> auto generator) const;
 }
 
 template <typename Lambda>
