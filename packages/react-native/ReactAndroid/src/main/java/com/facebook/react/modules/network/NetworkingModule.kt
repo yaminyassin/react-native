@@ -626,8 +626,7 @@ public class NetworkingModule(
         request.body()?.contentLength() ?: 0,
     )
 
-    client
-        .newCall(request)
+    ConnectionRefresher.newCall(client, request)
         .enqueue(
             object : Callback {
               override fun onFailure(call: Call, e: IOException) {
@@ -902,6 +901,7 @@ public class NetworkingModule(
 
   private fun cancelRequest(requestId: Int) {
     OkHttpCallUtil.cancelTag(client, requestId)
+    ConnectionRefresher.cancelTag(client, requestId)
   }
 
   @ReactMethod

@@ -5,12 +5,15 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+@file:Suppress("DEPRECATION_ERROR") // Conflicting okhttp versions
+
 package com.facebook.react.modules.fresco
 
 import android.os.SystemClock
 import com.facebook.imagepipeline.backends.okhttp3.OkHttpNetworkFetcher
 import com.facebook.imagepipeline.producers.NetworkFetcher
 import com.facebook.react.bridge.ReadableMap
+import com.facebook.react.modules.network.ConnectionRefresher
 import java.util.concurrent.TimeUnit
 import okhttp3.CacheControl
 import okhttp3.Headers
@@ -18,7 +21,10 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 
 internal class ReactOkHttpNetworkFetcher(okHttpClient: OkHttpClient) :
-    OkHttpNetworkFetcher(okHttpClient) {
+    OkHttpNetworkFetcher(
+        { request -> ConnectionRefresher.newCall(okHttpClient, request) },
+        okHttpClient.dispatcher().executorService(),
+    ) {
   private fun getHeaders(readableMap: ReadableMap?): Map<String, String>? {
     if (readableMap == null) {
       return null
@@ -58,7 +64,6 @@ internal class ReactOkHttpNetworkFetcher(okHttpClient: OkHttpClient) :
       cacheControlBuilder.noStore()
     }
 
-    @Suppress("DEPRECATION_ERROR") // Conflicting okhttp versions
     val headers = Headers.of(requestHeaders ?: emptyMap())
 
     val request =
