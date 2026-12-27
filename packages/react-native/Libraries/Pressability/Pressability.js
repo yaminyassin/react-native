@@ -570,6 +570,9 @@ export default class Pressability {
           ? null
           : {
               onPointerEnter: (event: PointerEvent): void => {
+                if (isPressOfFinger(event)) {
+                  return;
+                }
                 this._isHovered = true;
                 this._cancelHoverOutDelayTimeout();
                 const {onHoverIn} = this._config;
@@ -947,6 +950,20 @@ const getTouchFromPressEvent = (event: GestureResponderEvent) => {
   }
   return event.nativeEvent;
 };
+
+/**
+ * A finger enters a view when it touches the screen, which is no hover. The
+ * finger of a headset can enter before that.
+ */
+function isPressOfFinger(event: PointerEvent): boolean {
+  const {buttons, pointerType} = event.nativeEvent;
+  return (
+    pointerType === 'touch' &&
+    buttons !== 0 &&
+    // The events before it have a button for every finger on Android.
+    ReactNativeFeatureFlags.enableSharedPointerEventsBackend()
+  );
+}
 
 function convertPointerEventToMouseEvent(input: PointerEvent): MouseEvent {
   const {clientX, clientY} = input.nativeEvent;
