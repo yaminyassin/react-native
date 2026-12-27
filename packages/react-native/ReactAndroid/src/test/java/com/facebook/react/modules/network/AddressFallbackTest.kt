@@ -178,6 +178,50 @@ class AddressFallbackTest {
   }
 
   @Test
+  fun doesNotSendAPostRequestToTwoServersWhenAnInterceptorMakesAnotherRequest() {
+    assumeFalse("OkHttp 5 sends it to both by itself", hasFastFallback)
+    val serverOfInterceptor = TestServer(certificate)
+    val client =
+        OkHttpClient.Builder()
+            .addNetworkInterceptor { chain ->
+              get(LOOPBACK, port = serverOfInterceptor.port)
+              chain.proceed(chain.request())
+            }
+            .build()
+
+    serverOfInterceptor.use {
+      TestServer(certificate) { null }.use { assertDoesNotGoBack(it.port, client, "POST") }
+    }
+
+    assertThat(serverOfInterceptor.connectionCount.get()).isEqualTo(1)
+  }
+
+  @Test
+  fun goesBackWhenTheRequestOfAnInterceptorHasGoneBackBefore() {
+    assumeFalse("OkHttp 5 goes back to the first address by itself", hasFastFallback)
+    behaviors[IPV6] = { it.connectToServerAfter(1_000) }
+    val otherServer = TestServer(certificate) { null }
+    var hasMadeRequest = false
+    val client =
+        OkHttpClient.Builder()
+            .addNetworkInterceptor { chain ->
+              if (!hasMadeRequest) {
+                hasMadeRequest = true
+                assertThat(get(IPV6, LOOPBACK, port = otherServer.port)).isEqualTo("ok")
+              }
+              chain.proceed(chain.request())
+            }
+            .build()
+
+    otherServer.use {
+      assertThat(get(IPV6, LOOPBACK, port = it.port, client = client)).isEqualTo("ok")
+    }
+
+    val attemptsOfInterceptor = listOf(IPV6, LOOPBACK, IPV6)
+    assertThat(attempts).isEqualTo(listOf(IPV6, LOOPBACK) + attemptsOfInterceptor + IPV6)
+  }
+
+  @Test
   fun goesBackWithAPostRequestThatWasNotSent() {
     behaviors[IPV6] = { it.connectToServerAfter(1_000) }
     val client = OkHttpClient.Builder().readTimeout(500, TimeUnit.MILLISECONDS).build()

@@ -57,7 +57,7 @@ internal object AddressFallback {
   private val REPEATABLE_METHODS = setOf("GET", "HEAD")
 
   /** The call that is waiting for its response on the current thread. */
-  private val currentCall = ThreadLocal<CallState>()
+  private val currentCall = ThreadLocal<CallState?>()
 
   private val executor =
       Executors.newCachedThreadPool { task ->
@@ -96,6 +96,8 @@ internal object AddressFallback {
   private fun intercept(chain: Interceptor.Chain): Response {
     val request = chain.request()
     val state = CallState()
+    // An interceptor of the app can make a call while the current one is waiting for it.
+    val outerState = currentCall.get()
     currentCall.set(state)
     try {
       return chain.proceed(request)
@@ -109,11 +111,12 @@ internal object AddressFallback {
       if (!state.hasGivenUpAddress || !canGoBack) {
         throw e
       }
-    } finally {
+      // Without a current call, this waits for the first address as long as it takes.
       currentCall.remove()
+      return chain.proceed(request)
+    } finally {
+      currentCall.set(outerState)
     }
-    // Waits for the first address as long as it takes, because this is not a current call anymore.
-    return chain.proceed(request)
   }
 
   private class AddressListener(private val client: OkHttpClient) : EventListener() {
