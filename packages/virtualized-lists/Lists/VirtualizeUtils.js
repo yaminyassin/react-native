@@ -53,6 +53,17 @@ export function elementsThatOverlapOffsets(
         break;
       }
     }
+
+    // The offset is between two frames. `getItemLayout` has the position of every item, so the
+    // second one is the first item after the offset.
+    if (
+      result[offsetIndex] == null &&
+      props.getItemLayout != null &&
+      left > 0 &&
+      left < itemCount
+    ) {
+      result[offsetIndex] = left;
+    }
   }
 
   return result;
