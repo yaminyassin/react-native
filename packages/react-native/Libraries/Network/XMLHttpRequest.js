@@ -26,6 +26,9 @@ import EventTarget from '../../src/private/webapis/dom/events/EventTarget';
 import {dispatchTrustedEvent} from '../../src/private/webapis/dom/events/internals/EventTargetInternals';
 import setWebInterfaceToStringTag from '../../src/private/webapis/webidl/setWebInterfaceToStringTag';
 import ProgressEvent from '../../src/private/webapis/xhr/events/ProgressEvent';
+import RCTDeviceEventEmitter, {
+  getListenerRemovalCount,
+} from '../EventEmitter/RCTDeviceEventEmitter';
 import {type EventSubscription} from '../vendor/emitter/EventEmitter';
 
 const BlobManager = require('../Blob/BlobManager').default;
@@ -92,6 +95,96 @@ const SUPPORTED_RESPONSE_TYPES = {
   text: true,
   '': true,
 };
+
+/**
+ * The requests in flight share one listener per network event, which finds the
+ * request by its id. With listeners of their own, every event would call the
+ * listeners of all requests in flight.
+ */
+type SharedListeners = {
+  readonly requestsById: Map<number, XMLHttpRequest>,
+  readonly subscriptions: ReadonlyArray<?EventSubscription>,
+  readonly removalCount: number,
+  requestCount: number,
+};
+
+type NetworkSubscription = {
+  readonly listeners: SharedListeners,
+  requestId: ?number,
+};
+
+let sharedListeners: ?SharedListeners = null;
+
+function addSharedListeners(): SharedListeners {
+  const removalCount = getListenerRemovalCount();
+  const requestsById: Map<number, XMLHttpRequest> = new Map();
+  const subscriptions = [
+    RCTNetworking.addListener('didSendNetworkData', ([id, progress, total]) =>
+      requestsById.get(id)?.__didUploadProgress(id, progress, total),
+    ),
+    RCTNetworking.addListener(
+      'didReceiveNetworkResponse',
+      ([id, status, headers, url]) =>
+        requestsById.get(id)?.__didReceiveResponse(id, status, headers, url),
+    ),
+    RCTNetworking.addListener('didReceiveNetworkData', ([id, response]) =>
+      requestsById.get(id)?.__didReceiveData(id, response),
+    ),
+    RCTNetworking.addListener(
+      'didReceiveNetworkIncrementalData',
+      ([id, text, progress, total]) =>
+        requestsById
+          .get(id)
+          ?.__didReceiveIncrementalData(id, text, progress, total),
+    ),
+    RCTNetworking.addListener(
+      'didReceiveNetworkDataProgress',
+      ([id, loaded, total]) =>
+        requestsById.get(id)?.__didReceiveDataProgress(id, loaded, total),
+    ),
+    RCTNetworking.addListener(
+      'didCompleteNetworkResponse',
+      ([id, error, timedOut]) =>
+        requestsById.get(id)?.__didCompleteResponse(id, error, timedOut),
+    ),
+  ];
+  return {requestsById, subscriptions, removalCount, requestCount: 0};
+}
+
+function subscribeToNetworkEvents(): NetworkSubscription {
+  let listeners = sharedListeners;
+  // `DeviceEventEmitter.removeAllListeners()` can remove the shared listeners.
+  // It ends the requests in flight, but later ones must still get their events.
+  // A mock of `RCTNetworking` may never add them to this emitter.
+  if (
+    listeners == null ||
+    listeners.removalCount !== getListenerRemovalCount() ||
+    RCTDeviceEventEmitter.listenerCount('didCompleteNetworkResponse') === 0
+  ) {
+    listeners = addSharedListeners();
+    sharedListeners = listeners;
+  }
+  listeners.requestCount++;
+  return {listeners, requestId: null};
+}
+
+function unsubscribeFromNetworkEvents({
+  listeners,
+  requestId,
+}: NetworkSubscription): void {
+  if (requestId != null) {
+    listeners.requestsById.delete(requestId);
+  }
+  listeners.requestCount--;
+  if (listeners.requestCount === 0) {
+    for (const subscription of listeners.subscriptions) {
+      subscription?.remove();
+    }
+    if (sharedListeners === listeners) {
+      sharedListeners = null;
+    }
+  }
+}
 
 class XMLHttpRequestEventTarget extends EventTarget {
   // $FlowFixMe[unsafe-getters-setters]
@@ -181,7 +274,7 @@ class XMLHttpRequest extends EventTarget {
 
   _requestId: ?number;
   // $FlowFixMe[uninitialized-property] See https://fburl.com/flow-strict-property-init
-  _subscriptions: Array<EventSubscription>;
+  _subscription: ?NetworkSubscription;
 
   _aborted: boolean = false;
   _cachedResponse: Response;
@@ -228,7 +321,7 @@ class XMLHttpRequest extends EventTarget {
     this._sent = false;
     this._lowerCaseResponseHeaders = {};
 
-    this._clearSubscriptions();
+    this._clearSubscription();
     this._timedOut = false;
   }
 
@@ -465,7 +558,7 @@ class XMLHttpRequest extends EventTarget {
           this._timedOut = true;
         }
       }
-      this._clearSubscriptions();
+      this._clearSubscription();
       this._requestId = null;
       this.setReadyState(this.DONE);
 
@@ -482,13 +575,12 @@ class XMLHttpRequest extends EventTarget {
     }
   }
 
-  _clearSubscriptions(): void {
-    (this._subscriptions || []).forEach(sub => {
-      if (sub) {
-        sub.remove();
-      }
-    });
-    this._subscriptions = [];
+  _clearSubscription(): void {
+    const subscription = this._subscription;
+    if (subscription != null) {
+      this._subscription = null;
+      unsubscribeFromNetworkEvents(subscription);
+    }
   }
 
   getAllResponseHeaders(): ?string {
@@ -607,36 +699,8 @@ class XMLHttpRequest extends EventTarget {
     const incrementalEvents =
       this._incrementalEvents || !!this.onreadystatechange || !!this.onprogress;
 
-    this._subscriptions.push(
-      RCTNetworking.addListener('didSendNetworkData', args =>
-        this.__didUploadProgress(...args),
-      ),
-    );
-    this._subscriptions.push(
-      RCTNetworking.addListener('didReceiveNetworkResponse', args =>
-        this.__didReceiveResponse(...args),
-      ),
-    );
-    this._subscriptions.push(
-      RCTNetworking.addListener('didReceiveNetworkData', args =>
-        this.__didReceiveData(...args),
-      ),
-    );
-    this._subscriptions.push(
-      RCTNetworking.addListener('didReceiveNetworkIncrementalData', args =>
-        this.__didReceiveIncrementalData(...args),
-      ),
-    );
-    this._subscriptions.push(
-      RCTNetworking.addListener('didReceiveNetworkDataProgress', args =>
-        this.__didReceiveDataProgress(...args),
-      ),
-    );
-    this._subscriptions.push(
-      RCTNetworking.addListener('didCompleteNetworkResponse', args =>
-        this.__didCompleteResponse(...args),
-      ),
-    );
+    const subscription = subscribeToNetworkEvents();
+    this._subscription = subscription;
 
     let nativeResponseType: NativeResponseType = 'text';
     if (this._responseType === 'arraybuffer') {
@@ -674,7 +738,17 @@ class XMLHttpRequest extends EventTarget {
         nativeResponseType,
         incrementalEvents,
         this.timeout,
-        (requestId: number) => this.__didCreateRequest(requestId),
+        (requestId: number) => {
+          if (this._subscription !== subscription) {
+            // The id arrived after `abort()`, which could not cancel the native
+            // request without it.
+            RCTNetworking.abortRequest(requestId);
+            return;
+          }
+          subscription.requestId = requestId;
+          subscription.listeners.requestsById.set(requestId, this);
+          this.__didCreateRequest(requestId);
+        },
         this.withCredentials,
       );
     };
