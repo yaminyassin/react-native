@@ -57,6 +57,15 @@ export type GetDeclarativeListener = (
 ) => EventCallback | null;
 
 /**
+ * Use this symbol as key for a method that is called with the type of the event
+ * when the first listener for it is added. Subclasses that get their events from
+ * the host platform use it to tell the platform what is listened to.
+ */
+export const EVENT_TARGET_LISTENER_ADDED_KEY: symbol = Symbol(
+  'EventTarget[listener added]',
+);
+
+/**
  * This is only exposed to implement the method in `EventTarget`.
  * Do NOT use this directly (use the `dispatchTrustedEvent` method instead).
  */

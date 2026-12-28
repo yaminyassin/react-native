@@ -8,6 +8,7 @@
 #include "DefaultTurboModules.h"
 #include <react/featureflags/ReactNativeFeatureFlags.h>
 #include <react/nativemodule/dom/NativeDOM.h>
+#include <react/nativemodule/dom/NativePointerEvents.h>
 #include <react/nativemodule/featureflags/NativeReactNativeFeatureFlags.h>
 #include <react/nativemodule/idlecallbacks/NativeIdleCallbacks.h>
 #include <react/nativemodule/intersectionobserver/NativeIntersectionObserver.h>
@@ -62,6 +63,12 @@ namespace facebook::react {
   if (ReactNativeFeatureFlags::enableResizeObserverByDefault()) {
     if (name == NativeResizeObserver::kModuleName) {
       return std::make_shared<NativeResizeObserver>(jsInvoker);
+    }
+  }
+
+  if (ReactNativeFeatureFlags::enableSharedPointerEventsBackend()) {
+    if (name == NativePointerEvents::kModuleName) {
+      return std::make_shared<NativePointerEvents>(jsInvoker);
     }
   }
 

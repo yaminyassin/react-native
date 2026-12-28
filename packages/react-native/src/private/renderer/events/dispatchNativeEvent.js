@@ -14,12 +14,15 @@ import {
   customBubblingEventTypes,
   customDirectEventTypes,
 } from '../../../../Libraries/Renderer/shims/ReactNativeViewConfigRegistry';
+import * as ReactNativeFeatureFlags from '../../featureflags/ReactNativeFeatureFlags';
 import {
   getEventSlots,
   setEventInitTimeStamp,
 } from '../../webapis/dom/events/internals/EventInternals';
 import {dispatchTrustedEvent} from '../../webapis/dom/events/internals/EventTargetInternals';
+import {getPointerEventPayloadExtras} from './createPointerEventPayload';
 import LegacySyntheticEvent from './LegacySyntheticEvent';
+import {NATIVE_NAME_BY_POINTER_EVENT_TYPE} from './PointerEventTypes';
 import {topLevelTypeToEventType} from './ReactNativeEventTypeMapping';
 import {
   processResponderEvent,
@@ -39,8 +42,15 @@ export default function dispatchNativeEvent(
   type: string,
   payload: {[key: string]: unknown},
 ): void {
-  // $FlowFixMe[incompatible-type] The global is backed by this implementation.
-  const internalTarget = target as ?InternalEventTarget;
+  const eventType = topLevelTypeToEventType(type);
+  const isPointerEvent =
+    ReactNativeFeatureFlags.enableSharedPointerEventsBackend() &&
+    NATIVE_NAME_BY_POINTER_EVENT_TYPE.has(eventType);
+  const internalTarget =
+    target == null && isPointerEvent
+      ? getDocumentTarget(payload)
+      : // $FlowFixMe[incompatible-type] The global is backed by this implementation.
+        (target as ?InternalEventTarget);
 
   // Process responder events before normal event dispatch.
   processResponderEvent(type, internalTarget, payload);
@@ -74,7 +84,6 @@ export default function dispatchNativeEvent(
       // a capture phase and are NOT direct.
       const isDirect = bubbleConfig == null && directConfig != null;
 
-      const eventType = topLevelTypeToEventType(type);
       const options: {
         bubbles: boolean,
         cancelable: boolean,
@@ -91,12 +100,21 @@ export default function dispatchNativeEvent(
         setEventInitTimeStamp(options, nativeTimestamp);
       }
 
-      const syntheticEvent = new LegacySyntheticEvent(
-        eventType,
-        options,
-        payload,
-        bubbleConfig ?? directConfig,
-      );
+      const syntheticEvent = isPointerEvent
+        ? // Lazy, because nothing else needs its base classes at startup.
+          new (require('./NativePointerEvent').default)(
+            eventType,
+            bubbles,
+            payload,
+            bubbleConfig,
+            internalTarget,
+          )
+        : new LegacySyntheticEvent(
+            eventType,
+            options,
+            payload,
+            bubbleConfig ?? directConfig,
+          );
 
       // Pre-resolve the React prop names ("onFoo" / "onFooCapture") once per
       // dispatch and stash them on the event so per-ancestor
@@ -110,6 +128,11 @@ export default function dispatchNativeEvent(
       } else if (directConfig != null) {
         slots.bubbledPropName = directConfig.registrationName ?? null;
         slots.capturedPropName = null;
+      }
+      if (isPointerEvent) {
+        slots.listeningTargetCount =
+          getPointerEventPayloadExtras(payload)?.listeningTargetCount ??
+          Infinity;
       }
 
       // Pass `rethrowListenerErrors: true` so the first listener error is
@@ -126,4 +149,24 @@ export default function dispatchNativeEvent(
     // dispatch even if the normal dispatch above threw synchronously.
     rethrowCaughtError();
   }
+}
+
+/**
+ * The document of a surface or its document element, for a pointer event whose
+ * target is not a component. The document element is the target where no view
+ * is under the pointer. The document gets the `lostpointercapture` of an
+ * element that was removed.
+ */
+function getDocumentTarget(payload: {
+  [key: string]: unknown,
+}): ?InternalEventTarget {
+  const extras = getPointerEventPayloadExtras(payload);
+  if (extras == null) {
+    return null;
+  }
+  // Lazy, because the renderer imports this module.
+  const {getPublicInstanceFromRootTag} =
+    require('../../../../Libraries/ReactNative/RendererProxy') as $FlowFixMe;
+  const document = getPublicInstanceFromRootTag(extras.rootTag);
+  return extras.isDocumentElement ? document?.documentElement : document;
 }

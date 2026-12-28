@@ -33,6 +33,10 @@ export type EventSlots = {
   stopPropagationFlag: boolean,
   target: EventTarget | null,
 
+  // Used by the React Native renderer when it knows that only the first targets
+  // on the event path can have a listener. The dispatch leaves out the others.
+  listeningTargetCount: number,
+
   // Used by the React Native renderer to pass pre-resolved React prop names
   // ("onPointerUp" / "onPointerUpCapture") through the event to subclasses of
   // `EventTarget` (i.e. `ReactNativeElement`). This avoids recomputing
@@ -54,6 +58,7 @@ export function createEventSlots(): EventSlots {
     stopImmediatePropagationFlag: false,
     stopPropagationFlag: false,
     target: null,
+    listeningTargetCount: Infinity,
     bubbledPropName: undefined,
     capturedPropName: undefined,
   };
