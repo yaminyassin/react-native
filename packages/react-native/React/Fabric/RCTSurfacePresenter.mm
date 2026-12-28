@@ -40,6 +40,7 @@
 
 #import "PlatformRunLoopObserver.h"
 #import "RCTConversions.h"
+#import "RCTPointerSampler.h"
 
 using namespace facebook;
 using namespace facebook::react;
@@ -124,6 +125,12 @@ class ReactRevisionMergeRunLoopObserverDelegate final : public RunLoopObserver::
                                              selector:@selector(_applicationWillTerminate)
                                                  name:UIApplicationWillTerminateNotification
                                                object:nil];
+
+#if !TARGET_OS_TV
+    if (ReactNativeFeatureFlags::enableSharedPointerEventsBackend()) {
+      [RCTPointerSampler addSurfacePresenter:self];
+    }
+#endif
   }
 
   return self;
@@ -492,6 +499,10 @@ class ReactRevisionMergeRunLoopObserverDelegate final : public RunLoopObserver::
       [observer didMountComponentsWithRootTag:rootTag];
     }
   }
+
+#if !TARGET_OS_TV
+  [RCTPointerSampler viewsDidChangeOnSurface:rootTag];
+#endif
 
   RCTScheduler *scheduler = [self scheduler];
   if (scheduler) {
