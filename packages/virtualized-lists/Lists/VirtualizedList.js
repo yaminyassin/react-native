@@ -2356,8 +2356,8 @@ class VirtualizedList extends StateSafePureComponent<
     );
     return (
       metrics == null ||
-      // The check skips a cell until it has a layout at its current index
-      metrics.index !== cellIndex ||
+      (metrics.index !== cellIndex &&
+        this._canMoveAffectViewability(cellKey, metrics.index, cellIndex)) ||
       // One pixel more than the viewport, because the check rounds positions
       (metrics.offset + metrics.length > offset &&
         metrics.offset < offset + visibleLength + 1) ||
@@ -2369,6 +2369,29 @@ class VirtualizedList extends StateSafePureComponent<
       lastCheck.offset !== offset ||
       lastCheck.visibleLength !== visibleLength ||
       lastCheck.suppressViewableItems !== this._shouldSuppressViewableItems()
+    );
+  }
+
+  /**
+   * Whether the first layout of a cell at another index can affect which items
+   * are viewable. The check skips the cell until then, and can stop at it
+   * afterwards. Neither makes a difference after the last viewable item.
+   */
+  _canMoveAffectViewability(
+    cellKey: string,
+    prevCellIndex: number,
+    cellIndex: number,
+  ): boolean {
+    const {data, getItemCount, getItemLayout} = this.props;
+    return (
+      // It answers for cells without a layout
+      getItemLayout != null ||
+      this._viewabilityTuples.some(
+        tuple => cellIndex <= tuple.viewabilityHelper.__getLastViewableIndex(),
+      ) ||
+      // Cells with the same key share their metrics
+      (prevCellIndex < getItemCount(data) &&
+        VirtualizedList._getItemKey(this.props, prevCellIndex) === cellKey)
     );
   }
 
