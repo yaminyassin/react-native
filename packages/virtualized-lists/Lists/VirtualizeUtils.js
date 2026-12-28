@@ -53,6 +53,17 @@ export function elementsThatOverlapOffsets(
         break;
       }
     }
+
+    // The offset is between two frames. Native layout rounds their positions, so there can be a tiny
+    // hole between frames that touch each other. A larger space can also mean that one of them has
+    // moved since it was measured.
+    if (result[offsetIndex] == null && left > 0 && left < itemCount) {
+      const previous = listMetrics.getCellMetricsApprox(left - 1, props);
+      const next = listMetrics.getCellMetricsApprox(left, props);
+      if (next.offset - (previous.offset + previous.length) < 1) {
+        result[offsetIndex] = left;
+      }
+    }
   }
 
   return result;

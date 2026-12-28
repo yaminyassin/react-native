@@ -10,13 +10,13 @@
  */
 
 import '@react-native/fantom/src/setUpDefaultReactNativeEnvironment';
-import type {FlatListProps} from 'react-native';
+import type {FlatListProps, ViewStyle} from 'react-native';
 
 import * as Fantom from '@react-native/fantom';
 import nullthrows from 'nullthrows';
 import * as React from 'react';
-import {createRef} from 'react';
-import {FlatList, Text, View} from 'react-native';
+import {createRef, useEffect} from 'react';
+import {FlatList, I18nManager, Text, View} from 'react-native';
 
 function testPropPropagatedToMountingLayer<TValue>({
   propName,
@@ -471,6 +471,152 @@ describe('<FlatList>', () => {
         expect(typeof innerView).toBe('object');
         if (typeof innerView === 'object') {
           expect(innerView.children.length).toBeGreaterThan(2);
+        }
+      });
+    });
+
+    describe('windowSize', () => {
+      const mountedItems = new Set<number>();
+      let timers: Fantom.TimerMock;
+
+      function Item({
+        index,
+        style,
+      }: Readonly<{index: number, style: ViewStyle}>) {
+        useEffect(() => {
+          mountedItems.add(index);
+          return () => {
+            mountedItems.delete(index);
+          };
+        }, [index]);
+        return <View style={style} />;
+      }
+
+      function renderAllBatches() {
+        for (let i = 0; i < 100 && timers.getPendingTimerCount() > 0; i++) {
+          timers.runAllTimers();
+        }
+      }
+
+      beforeEach(() => {
+        mountedItems.clear();
+        timers = Fantom.installTimerMock();
+      });
+
+      afterEach(() => {
+        timers.uninstall();
+        jest.restoreAllMocks();
+      });
+
+      for (const isRTL of [false, true]) {
+        it(`unmounts the pages outside of the window when isRTL is ${String(isRTL)}`, () => {
+          jest.replaceProperty(I18nManager, 'isRTL', isRTL);
+          // This width has no exact number. Native layout rounds it and the
+          // positions of the pages, which leaves tiny holes between them.
+          const pageWidth = 1080 / 2.75;
+          const pageCount = 20;
+          const root = Fantom.createRoot({
+            devicePixelRatio: 2.75,
+            viewportHeight: 400,
+            viewportWidth: pageWidth,
+          });
+          const flatListRef = createRef<FlatList<{key: string}>>();
+          let contentWidth = 0;
+          Fantom.runTask(() => {
+            root.render(
+              <View style={{direction: isRTL ? 'rtl' : 'ltr', flex: 1}}>
+                <FlatList
+                  ref={flatListRef}
+                  data={Array.from({length: pageCount}, (_, i) => ({
+                    key: String(i),
+                  }))}
+                  horizontal={true}
+                  initialNumToRender={1}
+                  onContentSizeChange={width => {
+                    contentWidth = width;
+                  }}
+                  renderItem={({index}) => (
+                    <Item index={index} style={{width: pageWidth}} />
+                  )}
+                  windowSize={3}
+                />
+              </View>,
+            );
+          });
+
+          const scrollView = nullthrows(
+            nullthrows(flatListRef.current).getNativeScrollRef(),
+          );
+          const scrollToPage = (page: number) => {
+            const offset = page * pageWidth;
+            Fantom.scrollTo(scrollView, {
+              x: isRTL ? contentWidth - pageWidth - offset : offset,
+              y: 0,
+              zoomScale: 1,
+            });
+            renderAllBatches();
+          };
+
+          // Measure every page on the way to the last one.
+          for (let page = 1; page < pageCount; page++) {
+            scrollToPage(page);
+          }
+
+          for (let page = pageCount - 2; page > 0; page--) {
+            scrollToPage(page);
+
+            // The window has one page on each side of the visible one, and up
+            // to one more that only touches it. The first page is always there.
+            expect(mountedItems.has(page)).toBe(true);
+            expect(
+              [...mountedItems].filter(
+                index => index > 0 && Math.abs(index - page) > 2,
+              ),
+            ).toEqual([]);
+          }
+        });
+      }
+
+      it('mounts the items that a growing header moves into the viewport', () => {
+        const root = Fantom.createRoot({
+          viewportHeight: 400,
+          viewportWidth: 400,
+        });
+        const flatListRef = createRef<FlatList<{key: string}>>();
+        const data = Array.from({length: 100}, (_, i) => ({key: String(i)}));
+        const render = (headerHeight: number) => {
+          Fantom.runTask(() => {
+            root.render(
+              <FlatList
+                ref={flatListRef}
+                data={data}
+                ListHeaderComponent={<View style={{height: headerHeight}} />}
+                initialNumToRender={1}
+                renderItem={({index}) => (
+                  <Item index={index} style={{height: 100}} />
+                )}
+                windowSize={1}
+              />,
+            );
+          });
+        };
+
+        render(0);
+        const scrollView = nullthrows(
+          nullthrows(flatListRef.current).getNativeScrollRef(),
+        );
+        Fantom.scrollTo(scrollView, {x: 0, y: 2000, zoomScale: 1});
+        renderAllBatches();
+        expect(mountedItems.has(17)).toBe(false);
+        expect(mountedItems.has(20)).toBe(true);
+
+        // Only the mounted items get new positions. The space above them is no
+        // hole, it belongs to the items 17 to 19.
+        render(300);
+        Fantom.flushAllNativeEvents();
+        renderAllBatches();
+        for (const index of [17, 18, 19, 20]) {
+          expect(mountedItems.has(index)).toBe(true);
         }
       });
     });
