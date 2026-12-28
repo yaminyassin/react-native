@@ -13,6 +13,7 @@
 #include <react/debug/flags.h>
 #include <react/renderer/components/modal/ModalHostViewShadowNode.h>
 #include <react/renderer/components/scrollview/ScrollViewShadowNode.h>
+#include <react/renderer/pointerevents/PointerEventsBackend.h>
 #include <react/renderer/uimanager/UIManagerBinding.h>
 #include <algorithm>
 #include <fstream>
@@ -65,6 +66,8 @@ SurfaceId NativeFantom::startSurface(
 
 void NativeFantom::stopSurface(jsi::Runtime& /*runtime*/, SurfaceId surfaceId) {
   appDelegate_.stopSurface(surfaceId);
+  mountedRoots_.erase(surfaceId);
+  appDelegate_.mountingManager_->discardPausedMounting(surfaceId);
 }
 
 void NativeFantom::updateSurfaceConstraints(
@@ -260,6 +263,121 @@ void NativeFantom::enqueueScrollEvent(
         return std::make_shared<
             const ScrollViewShadowNode::ConcreteState::Data>(newData);
       });
+}
+
+std::shared_ptr<const ShadowNode> NativeFantom::getMountedRoot(
+    jsi::Runtime& runtime,
+    SurfaceId surfaceId) {
+  if (auto it = mountedRoots_.find(surfaceId); it != mountedRoots_.end()) {
+    return it->second;
+  }
+  return FantomPointerInput::getCurrentRoot(
+      UIManagerBinding::getBinding(runtime)->getUIManager(), surfaceId);
+}
+
+void NativeFantom::pauseMounting(jsi::Runtime& runtime, SurfaceId surfaceId) {
+  if (appDelegate_.mountingManager_->isMountingPaused(surfaceId)) {
+    return;
+  }
+  // Outside of a commit the mounted tree is the committed one. It stays the
+  // tree the platform hit-tests until mounting resumes.
+  mountedRoots_[surfaceId] = FantomPointerInput::getCurrentRoot(
+      UIManagerBinding::getBinding(runtime)->getUIManager(), surfaceId);
+  appDelegate_.mountingManager_->pauseMounting(surfaceId);
+}
+
+void NativeFantom::resumeMounting(
+    jsi::Runtime& /*runtime*/,
+    SurfaceId surfaceId) {
+  mountedRoots_.erase(surfaceId);
+  appDelegate_.mountingManager_->resumeMounting(surfaceId);
+}
+
+std::vector<Tag> NativeFantom::findHitPathAtPoint(
+    jsi::Runtime& runtime,
+    SurfaceId surfaceId,
+    double x,
+    double y) {
+  return FantomPointerInput::findHitPath(
+      getMountedRoot(runtime, surfaceId),
+      Point{.x = static_cast<Float>(x), .y = static_cast<Float>(y)});
+}
+
+void NativeFantom::submitPointerSample(
+    jsi::Runtime& runtime,
+    SurfaceId surfaceId,
+    std::optional<Tag> targetTag,
+    bool isCancelled,
+    const folly::dynamic& init) {
+  auto target = std::shared_ptr<const ShadowNode>{};
+  if (targetTag) {
+    target = FantomPointerInput::findNodeByTag(
+        getMountedRoot(runtime, surfaceId), *targetTag);
+  }
+  try {
+    appDelegate_.pointerInput_.submitSample(
+        UIManagerBinding::getBinding(runtime)->getUIManager(),
+        surfaceId,
+        target,
+        isCancelled,
+        init);
+  } catch (const std::exception& error) {
+    throw jsi::JSError(runtime, error.what());
+  }
+}
+
+bool NativeFantom::canPanWithPointer(
+    jsi::Runtime& runtime,
+    int pointerId,
+    Tag viewTag,
+    double distanceX,
+    double distanceY) {
+  auto backend = UIManagerBinding::getBinding(runtime)
+                     ->getUIManager()
+                     .getPointerEventsBackend();
+  return backend == nullptr ||
+      backend->canPan(
+          pointerId,
+          viewTag,
+          {.x = static_cast<Float>(distanceX),
+           .y = static_cast<Float>(distanceY)});
+}
+
+void NativeFantom::enqueueNativeEventOnTag(
+    jsi::Runtime& runtime,
+    SurfaceId surfaceId,
+    Tag tag,
+    const std::string& type,
+    const std::optional<folly::dynamic>& payload,
+    std::optional<RawEvent::Category> category,
+    std::optional<bool> isUnique) {
+  auto target = FantomPointerInput::findNodeByTag(
+      getMountedRoot(runtime, surfaceId), tag);
+  if (target == nullptr) {
+    throw jsi::JSError(
+        runtime,
+        "enqueueNativeEventOnTag(): no mounted node with tag " +
+            std::to_string(tag) + " on surface " + std::to_string(surfaceId));
+  }
+  enqueueNativeEvent(runtime, target, type, payload, category, isUnique);
+}
+
+void NativeFantom::startNativeEventLog(jsi::Runtime& runtime) {
+  nativeEventLog_.start(UIManagerBinding::getBinding(runtime)->getUIManager());
+}
+
+void NativeFantom::stopNativeEventLog(jsi::Runtime& runtime) {
+  nativeEventLog_.stop(UIManagerBinding::getBinding(runtime)->getUIManager());
+}
+
+jsi::Array NativeFantom::takeNativeEventLog(jsi::Runtime& runtime) {
+  return nativeEventLog_.take(runtime);
+}
+
+void NativeFantom::setNativeEventLogThreadRole(
+    jsi::Runtime& /*runtime*/,
+    const std::string& role) {
+  nativeEventLog_.setThreadRole(role);
 }
 
 void NativeFantom::enqueueModalSizeUpdate(

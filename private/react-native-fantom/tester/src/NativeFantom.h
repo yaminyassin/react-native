@@ -18,6 +18,8 @@
 #include <unordered_map>
 #include <vector>
 
+#include "FantomPointerInput.h"
+
 namespace facebook::react {
 
 class TesterAppDelegate;
@@ -127,6 +129,35 @@ class NativeFantom : public NativeFantomCxxSpec<NativeFantom> {
 
   void enqueueScrollEvent(jsi::Runtime &runtime, std::shared_ptr<const ShadowNode> shadowNode, ScrollOptions options);
 
+  void pauseMounting(jsi::Runtime &runtime, SurfaceId surfaceId);
+
+  void resumeMounting(jsi::Runtime &runtime, SurfaceId surfaceId);
+
+  std::vector<Tag> findHitPathAtPoint(jsi::Runtime &runtime, SurfaceId surfaceId, double x, double y);
+
+  void submitPointerSample(
+      jsi::Runtime &runtime,
+      SurfaceId surfaceId,
+      std::optional<Tag> targetTag,
+      bool isCancelled,
+      const folly::dynamic &init);
+
+  bool canPanWithPointer(jsi::Runtime &runtime, int pointerId, Tag viewTag, double distanceX, double distanceY);
+
+  void enqueueNativeEventOnTag(
+      jsi::Runtime &runtime,
+      SurfaceId surfaceId,
+      Tag tag,
+      const std::string &type,
+      const std::optional<folly::dynamic> &payload,
+      std::optional<RawEvent::Category> category,
+      std::optional<bool> isUnique);
+
+  void startNativeEventLog(jsi::Runtime &runtime);
+  void stopNativeEventLog(jsi::Runtime &runtime);
+  jsi::Array takeNativeEventLog(jsi::Runtime &runtime);
+  void setNativeEventLogThreadRole(jsi::Runtime &runtime, const std::string &role);
+
   jsi::Object getDirectManipulationProps(jsi::Runtime &runtime, const std::shared_ptr<const ShadowNode> &shadowNode);
 
   jsi::Object getFabricUpdateProps(jsi::Runtime &runtime, const std::shared_ptr<const ShadowNode> &shadowNode);
@@ -165,6 +196,12 @@ class NativeFantom : public NativeFantomCxxSpec<NativeFantom> {
   TesterAppDelegate &appDelegate_;
   std::unordered_map<std::string, std::string> assetPaths_;
   SurfaceId nextSurfaceId_ = 1;
+  FantomNativeEventLog nativeEventLog_;
+  // The tree the platform has mounted, for the surfaces whose mounting is
+  // paused.
+  std::unordered_map<SurfaceId, std::shared_ptr<const ShadowNode>> mountedRoots_;
+
+  std::shared_ptr<const ShadowNode> getMountedRoot(jsi::Runtime &runtime, SurfaceId surfaceId);
 };
 
 } // namespace facebook::react

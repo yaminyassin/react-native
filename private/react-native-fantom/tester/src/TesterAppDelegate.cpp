@@ -125,8 +125,9 @@ TesterAppDelegate::TesterAppDelegate(
 
   mountingManager_ =
       std::make_shared<TesterMountingManager>([this](SurfaceId surfaceId) {
-        reactHost_->runOnScheduler([&surfaceId](Scheduler& scheduler) {
+        reactHost_->runOnScheduler([&](Scheduler& scheduler) {
           scheduler.reportMount(surfaceId);
+          pointerInput_.refreshPointers(*scheduler.getUIManager(), surfaceId);
         });
       });
 
