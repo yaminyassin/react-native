@@ -51,6 +51,12 @@ export default function setUpDefaultReactNativeEnvironment(
   }
 
   if (
+    require('../../../src/private/featureflags/ReactNativeFeatureFlags').enableSharedPointerEventsBackend()
+  ) {
+    require('./setUpPointerEvents').default();
+  }
+
+  if (
     require('../../../src/private/featureflags/ReactNativeFeatureFlags').enableMutationObserverByDefault()
   ) {
     require('./setUpMutationObserver').default();
