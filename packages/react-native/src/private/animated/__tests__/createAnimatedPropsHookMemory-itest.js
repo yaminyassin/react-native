@@ -61,4 +61,16 @@ describe('Animated components do not keep objects of previous renders alive', ()
       )),
     ).toEqual([]);
   });
+
+  test('when the animated nodes stay the same', () => {
+    const opacity = new Animated.Value(1);
+
+    const leaked = getLeakedObjects(hitSlop => (
+      <Animated.View hitSlop={hitSlop} style={{opacity}} />
+    ));
+
+    // In development, functions keep their whole scope alive, which includes the
+    // props of the first render.
+    expect(__DEV__ ? leaked.filter(ii => ii !== 0) : leaked).toEqual([]);
+  });
 });

@@ -21,7 +21,7 @@ import {findNodeHandle} from '../../ReactNative/RendererProxy';
 import flattenStyle from '../../StyleSheet/flattenStyle';
 import {AnimatedEvent} from '../AnimatedEvent';
 import AnimatedNode from './AnimatedNode';
-import AnimatedObject from './AnimatedObject';
+import AnimatedObject, {isPlainObject} from './AnimatedObject';
 import AnimatedStyle from './AnimatedStyle';
 import invariant from 'invariant';
 
@@ -37,7 +37,7 @@ type TargetView = {
 type TargetViewInstance = React.ElementRef<React.ElementType>;
 
 function createAnimatedProps(
-  inputProps: {[key: string]: unknown},
+  inputProps: Readonly<{[key: string]: unknown}>,
   allowlist: ?AnimatedPropsAllowlist,
   prevProps: ?Readonly<{[key: string]: unknown}>,
 ): [
@@ -111,7 +111,7 @@ export default class AnimatedProps extends AnimatedNode {
   _rootTag: ?RootTag = undefined;
 
   constructor(
-    inputProps: {[key: string]: unknown},
+    inputProps: Readonly<{[key: string]: unknown}>,
     callback: () => void,
     allowlist?: ?AnimatedPropsAllowlist,
     rootTag?: RootTag,
@@ -192,6 +192,37 @@ export default class AnimatedProps extends AnimatedNode {
     }
 
     return props;
+  }
+
+  /**
+   * Whether the `ref` is a native view that is still mounted.
+   */
+  __isRefMountedNativeView(): boolean {
+    const instance = this._target?.instance;
+    return instance != null && getNodeFromPublicInstance(instance) != null;
+  }
+
+  /**
+   * Whether the prop is an array or object that contains no animated nodes.
+   */
+  __isStaticObject(key: string): boolean {
+    const value = this._props[key];
+    return Array.isArray(value) || isPlainObject(value);
+  }
+
+  /**
+   * Replaces the arrays and objects that contain no animated nodes with those in
+   * `props`, so that this instance does not keep the ones of an earlier render
+   * alive, and a later instance does not have to search the current ones again.
+   */
+  __updateStaticObjects(props: Readonly<{[key: string]: unknown}>): void {
+    const keys = Object.keys(props);
+    for (let ii = 0, length = keys.length; ii < length; ii++) {
+      const key = keys[ii];
+      if (this.__isStaticObject(key)) {
+        this._props[key] = props[key];
+      }
+    }
   }
 
   __getNativeAnimatedEventTuples(): ReadonlyArray<[string, AnimatedEvent]> {

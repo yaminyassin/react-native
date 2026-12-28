@@ -12,11 +12,11 @@ import type {ViewProps} from '../../Components/View/ViewPropTypes';
 import type {AnimatedComponentType} from '../createAnimatedComponent';
 
 import View from '../../Components/View/View';
-import createAnimatedComponent from '../createAnimatedComponent';
+import {createAnimatedNativeViewComponent} from '../createAnimatedComponent';
 import * as React from 'react';
 
 // $FlowFixMe[incompatible-type]
-export default createAnimatedComponent(View) as AnimatedComponentType<
+export default createAnimatedNativeViewComponent(View) as AnimatedComponentType<
   ViewProps,
   React.ElementRef<typeof View>,
 >;

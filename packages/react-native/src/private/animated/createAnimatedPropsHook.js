@@ -48,8 +48,12 @@ type AnimatedValueListeners = Array<{
 
 export default function createAnimatedPropsHook(
   allowlist: ?AnimatedPropsAllowlist,
+  isRefNativeView: boolean = false,
 ): AnimatedPropsHook {
-  const useAnimatedPropsMemo = createAnimatedPropsMemoHook(allowlist);
+  const useAnimatedPropsMemo = createAnimatedPropsMemoHook(
+    allowlist,
+    isRefNativeView,
+  );
 
   return function useAnimatedProps<TProps extends {...}, TInstance>(
     props: TProps,
@@ -61,9 +65,11 @@ export default function createAnimatedPropsHook(
     const rootTag = useContext(RootTagContext);
 
     const node = useAnimatedPropsMemo(
-      prevNode =>
+      // NOTE: This must not capture `props`. Otherwise, the callbacks that are
+      // memoized with `node` keep the props of the first render alive.
+      (currentProps, prevNode) =>
         new AnimatedProps(
-          props,
+          currentProps,
           createUpdateCallback(onUpdateRef),
           allowlist,
           rootTag,

@@ -16,6 +16,7 @@ import AnimatedValue from '../../../../Libraries/Animated/nodes/AnimatedValue';
 import createAnimatedPropsHook from '../createAnimatedPropsHook';
 import * as Fantom from '@react-native/fantom';
 import {Suspense, startTransition, use, useLayoutEffect} from 'react';
+import {View} from 'react-native';
 
 describe('useAnimatedProps', () => {
   it('returns the same ref callback when `props` changes', () => {
@@ -101,7 +102,7 @@ describe('useAnimatedProps', () => {
     const neverResolves: Promise<void> = new Promise(() => {});
 
     function createEvent(): AnimatedEvent {
-      return new AnimatedEvent([{}], {useNativeDriver: true});
+      return new AnimatedEvent([{nativeEvent: {}}], {useNativeDriver: true});
     }
 
     function createRowsThatCountReads(count: number) {
@@ -116,8 +117,8 @@ describe('useAnimatedProps', () => {
       return {rows, getReads: () => reads};
     }
 
-    function createRenderer() {
-      const useAnimatedProps = createAnimatedPropsHook(null);
+    function createRenderer(isRefNativeView: boolean = true) {
+      const useAnimatedProps = createAnimatedPropsHook(null, isRefNativeView);
 
       const refs: Array<unknown> = [];
       let renderedProps: Props = {};
@@ -127,7 +128,7 @@ describe('useAnimatedProps', () => {
         useLayoutEffect(() => {
           refs.push(ref);
         }, [ref]);
-        return null;
+        return <View ref={ref} />;
       }
       function Suspender(): React.Node {
         use(neverResolves);
@@ -260,6 +261,70 @@ describe('useAnimatedProps', () => {
 
       expect(render({data: animatedData}).data).toEqual([{value: 1}]);
       expect(render({data: staticData}).data).toBe(staticData);
+    });
+
+    it('returns the same ref callback when they have no animated nodes', () => {
+      const value = new AnimatedValue(0);
+      const options = [{value}];
+      const {refs, render} = createRenderer();
+
+      for (const number of [1, 2, 3]) {
+        value.setValue(number);
+        const children = [number, 'text', [{number}]];
+        const source = {uri: 'text'};
+        const style = {opacity: value};
+        const props = render({children, options, source, style});
+        expect(props.children).toBe(children);
+        expect(props.source).toBe(source);
+        expect(props.options).toEqual([{value: number}]);
+        expect(props.style).toEqual({opacity: number});
+      }
+      expect(refs.length).toBe(1);
+    });
+
+    it('returns a new ref callback if the `ref` may not be a native view', () => {
+      const {refs, render} = createRenderer(false);
+
+      render({children: ['a', 'b']});
+      render({children: ['a', 'b']});
+      expect(refs.length).toBe(2);
+    });
+
+    it('returns a new ref callback when animated nodes appear, move or disappear', () => {
+      const value = new AnimatedValue(1);
+      const {refs, render} = createRenderer();
+
+      for (const [index, [children, expected]] of [
+        [
+          ['a', 'b'],
+          ['a', 'b'],
+        ],
+        [
+          ['a', value],
+          ['a', 1],
+        ],
+        [
+          [value, 'a'],
+          [1, 'a'],
+        ],
+        [
+          ['a', 'b'],
+          ['a', 'b'],
+        ],
+      ].entries()) {
+        expect(render({children}).children).toEqual(expected);
+        expect(refs.length).toBe(index + 1);
+      }
+    });
+
+    it('returns a new ref callback when `AnimatedEvent` replaces an object', () => {
+      const {refs, render} = createRenderer();
+
+      render({foo: {}});
+      expect(render({foo: createEvent()}).foo).toBeInstanceOf(Function);
+      expect(refs.length).toBe(2);
+      expect(render({foo: {}}).foo).toEqual({});
+      expect(refs.length).toBe(3);
     });
 
     it('searches a prop once when it changes', () => {
