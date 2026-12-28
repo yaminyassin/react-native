@@ -802,6 +802,101 @@ describe('ListMetricsAggregator', () => {
     });
   });
 
+  describe('__shiftUnmountedCells', () => {
+    const orientation = {horizontal: false, rtl: false};
+    const makeProps = (data: Array<string>): CellMetricProps => ({
+      data,
+      getItemCount: () => data.length,
+      getItem: (_, i: number) => data[i],
+      keyExtractor: (item: string) => item,
+    });
+    const props = makeProps(['a', 'b', 'c', 'd', 'e']);
+
+    let listMetrics: ListMetricsAggregator;
+
+    const getOffsets = (cellProps: CellMetricProps) =>
+      nullthrows(cellProps.data).map(
+        (_: string, i: number) =>
+          listMetrics.getCellMetrics(i, cellProps)?.offset,
+      );
+
+    beforeEach(() => {
+      listMetrics = new ListMetricsAggregator();
+      nullthrows(props.data).forEach((cellKey: string, cellIndex: number) => {
+        listMetrics.notifyCellLayout({
+          cellIndex,
+          cellKey,
+          orientation,
+          layout: {height: 10, width: 5, x: 0, y: 10 * cellIndex},
+        });
+      });
+    });
+
+    it('moves only the unmounted cells of the range', () => {
+      ['a', 'c', 'd', 'e'].forEach(key => listMetrics.notifyCellUnmounted(key));
+
+      listMetrics.__shiftUnmountedCells({first: 1, last: 3}, 7, props);
+
+      expect(getOffsets(props)).toEqual([0, 10, 27, 37, 40]);
+    });
+
+    it('moves nothing if the first cell was not measured at its current index', () => {
+      ['b', 'c', 'd', 'e'].forEach(key => listMetrics.notifyCellUnmounted(key));
+
+      const newFirst = makeProps(['a', 'new', 'c', 'd', 'e']);
+      listMetrics.__shiftUnmountedCells({first: 1, last: 4}, 7, newFirst);
+      const inserted = makeProps(['a', 'new', 'b', 'c', 'd', 'e']);
+      listMetrics.__shiftUnmountedCells({first: 2, last: 5}, 7, inserted);
+
+      expect(getOffsets(props)).toEqual([0, 10, 20, 30, 40]);
+    });
+
+    it('moves nothing if the data was shortened in place since the last render', () => {
+      ['b', 'c', 'd', 'e'].forEach(key => listMetrics.notifyCellUnmounted(key));
+
+      const shortened = makeProps(['a']);
+      listMetrics.__shiftUnmountedCells({first: 1, last: 4}, 7, shortened);
+
+      expect(getOffsets(props)).toEqual([0, 10, 20, 30, 40]);
+    });
+
+    it('does not count a move twice when a moved cell is mounted again', () => {
+      ['b', 'c', 'd', 'e'].forEach(key => listMetrics.notifyCellUnmounted(key));
+
+      listMetrics.__shiftUnmountedCells({first: 1, last: 4}, 7, props);
+      const layoutHasChanged = listMetrics.notifyCellLayout({
+        cellIndex: 1,
+        cellKey: 'b',
+        orientation,
+        layout: {height: 10, width: 5, x: 0, y: 17},
+      });
+
+      expect(layoutHasChanged).toBe(false);
+      expect(getOffsets(props)).toEqual([0, 17, 27, 37, 47]);
+    });
+
+    it('moves nothing in horizontal RTL lists', () => {
+      const rtl = {horizontal: true, rtl: true};
+      listMetrics.notifyListContentLayout({
+        orientation: rtl,
+        layout: {width: 50, height: 5},
+      });
+      nullthrows(props.data).forEach((cellKey: string, cellIndex: number) => {
+        listMetrics.notifyCellLayout({
+          cellIndex,
+          cellKey,
+          orientation: rtl,
+          layout: {height: 5, width: 10, x: 40 - 10 * cellIndex, y: 0},
+        });
+        listMetrics.notifyCellUnmounted(cellKey);
+      });
+
+      listMetrics.__shiftUnmountedCells({first: 1, last: 4}, 7, props);
+
+      expect(getOffsets(props)).toEqual([0, 10, 20, 30, 40]);
+    });
+  });
+
   it('resolves integral offset of already measured cell', () => {
     const listMetrics = new ListMetricsAggregator();
     const orientation = {horizontal: false, rtl: false};

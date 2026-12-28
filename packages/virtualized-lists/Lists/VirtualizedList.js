@@ -27,7 +27,7 @@ import type {
 
 import clamp from '../Utilities/clamp';
 import infoLog from '../Utilities/infoLog';
-import {CellRenderMask} from './CellRenderMask';
+import {type CellRegion, CellRenderMask} from './CellRenderMask';
 import ChildListCollection from './ChildListCollection';
 import FillRateHelper from './FillRateHelper';
 import ListMetricsAggregator from './ListMetricsAggregator';
@@ -1575,6 +1575,9 @@ class VirtualizedList extends StateSafePureComponent<
     cellKey: string,
     cellIndex: number,
   ): void => {
+    const spacer = this._getSpacerAfter(cellIndex);
+    const prevEnd =
+      spacer && this._listMetrics.__getMeasuredCellEnd(cellKey, cellIndex);
     const layoutHasChanged = this._listMetrics.notifyCellLayout({
       cellIndex,
       cellKey,
@@ -1583,6 +1586,16 @@ class VirtualizedList extends StateSafePureComponent<
     });
 
     if (layoutHasChanged) {
+      if (spacer && prevEnd != null) {
+        const end = nullthrows(
+          this._listMetrics.__getMeasuredCellEnd(cellKey, cellIndex),
+        );
+        this._listMetrics.__shiftUnmountedCells(
+          spacer,
+          end - prevEnd,
+          this.props,
+        );
+      }
       this._scheduleCellsToRenderUpdate();
     }
 
@@ -1591,6 +1604,18 @@ class VirtualizedList extends StateSafePureComponent<
     this._updateViewableItems(this.props, this.state.cellsAroundViewport);
     this._notifyCrossOrientationChildren();
   };
+
+  /**
+   * Returns the spacer that follows the cell at `index`, or the header for -1
+   */
+  _getSpacerAfter(index: number): ?CellRegion {
+    for (const region of this.state.renderMask.enumerateRegions()) {
+      if (region.first > index) {
+        return region.isSpacer && region.first === index + 1 ? region : null;
+      }
+    }
+    return null;
+  }
 
   _onCellFocusCapture = (cellKey: string) => {
     this._lastFocusedCellKey = cellKey;
@@ -1707,7 +1732,18 @@ class VirtualizedList extends StateSafePureComponent<
   };
 
   _onLayoutHeader = (e: LayoutChangeEvent) => {
+    const prevLength = this._headerLength;
     this._headerLength = this._selectLength(e.nativeEvent.layout);
+
+    // Lists with `initialScrollIndex` can have a spacer right after the header
+    const spacer = this._getSpacerAfter(-1);
+    if (spacer) {
+      this._listMetrics.__shiftUnmountedCells(
+        spacer,
+        this._headerLength - prevLength,
+        this.props,
+      );
+    }
   };
 
   // $FlowFixMe[missing-local-annot]

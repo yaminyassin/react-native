@@ -127,6 +127,49 @@ export default class ListMetricsAggregator {
   }
 
   /**
+   * Returns where a cell ended when it was last laid out at `index`
+   */
+  __getMeasuredCellEnd(cellKey: string, index: number): ?number {
+    const cell = this._cellMetrics.get(cellKey);
+    return cell != null && cell.index === index
+      ? cell.offset + cell.length
+      : null;
+  }
+
+  /**
+   * Moves the cells of a spacer by the distance that the content before them
+   * has moved. They keep the offset they were measured at while they aren't
+   * mounted, and the spacer gets its size from these offsets. If they stayed
+   * behind, its size would be wrong as soon as one of them is measured again.
+   * That moves the content after it, and the list may never settle.
+   */
+  __shiftUnmountedCells(
+    {first, last}: Readonly<{first: number, last: number, ...}>,
+    distance: number,
+    props: CellMetricProps,
+  ): void {
+    const {horizontal, rtl} = this._orientation;
+    if (
+      distance === 0 ||
+      // Offsets count from the end of the content in RTL. When its size changes,
+      // mounted cells keep their old offsets as well.
+      (horizontal && rtl) ||
+      // The spacer is from the last render. Data that is changed in place can be
+      // shorter by now.
+      first >= props.getItemCount(props.data) ||
+      // The cells were never measured, or were at another index at that time.
+      this.getCellMetrics(first, props) == null
+    ) {
+      return;
+    }
+    this._cellMetrics.forEach(cell => {
+      if (!cell.isMounted && cell.index >= first && cell.index <= last) {
+        cell.offset += distance;
+      }
+    });
+  }
+
+  /**
    * Notify ListMetricsAggregator that a cell has been unmounted.
    */
   notifyCellUnmounted(cellKey: string): void {
