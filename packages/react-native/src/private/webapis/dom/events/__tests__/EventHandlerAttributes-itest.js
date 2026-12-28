@@ -29,6 +29,18 @@ class EventTargetSubclass extends EventTarget {
     // $FlowFixMe[incompatible-type] The globals are backed by these implementations.
     setEventHandlerAttribute(this, 'customEvent', listener);
   }
+
+  // $FlowFixMe[unsafe-getters-setters]
+  get onotherevent(): EventCallback | null {
+    // $FlowFixMe[incompatible-type] The globals are backed by these implementations.
+    return getEventHandlerAttribute(this, 'otherEvent');
+  }
+
+  // $FlowFixMe[unsafe-getters-setters]
+  set onotherevent(listener: ?EventCallback) {
+    // $FlowFixMe[incompatible-type] The globals are backed by these implementations.
+    setEventHandlerAttribute(this, 'otherEvent', listener);
+  }
 }
 
 describe('EventHandlerAttributes', () => {
@@ -61,6 +73,34 @@ describe('EventHandlerAttributes', () => {
 
     // This doesn't fail.
     target.dispatchEvent(event);
+  });
+
+  it('should keep an object that is assigned to an attribute, but not call it', () => {
+    const target = new EventTargetSubclass();
+    const object = {handleEvent: jest.fn()};
+    // $FlowExpectedError[incompatible-type]
+    target.oncustomevent = object;
+
+    expect(target.oncustomevent).toBe(object);
+    target.dispatchEvent(new Event('customEvent'));
+    expect(object.handleEvent).toHaveBeenCalledTimes(0);
+  });
+
+  it('should keep the listeners of different attributes apart', () => {
+    const target = new EventTargetSubclass();
+    const listener = jest.fn();
+    const otherListener = jest.fn();
+    target.oncustomevent = listener;
+    target.onotherevent = otherListener;
+
+    expect(target.oncustomevent).toBe(listener);
+    expect(target.onotherevent).toBe(otherListener);
+
+    target.oncustomevent = null;
+    target.dispatchEvent(new Event('customEvent'));
+    target.dispatchEvent(new Event('otherEvent'));
+    expect(listener).toHaveBeenCalledTimes(0);
+    expect(otherListener).toHaveBeenCalledTimes(1);
   });
 
   it('should remove event listeners assigned to the attributes when reassigning them to null', () => {
@@ -177,6 +217,31 @@ describe('EventHandlerAttributes', () => {
     expect(regularListener2.order).toBe(2);
   });
 
+  it('should keep its place among the listeners until it is removed', () => {
+    const target = new EventTargetSubclass();
+    let calls: Array<string> = [];
+
+    target.oncustomevent = () => {
+      calls.push('replaced attribute');
+    };
+    target.addEventListener('customEvent', () => {
+      calls.push('listener');
+    });
+    const attributeListener = () => {
+      calls.push('attribute');
+    };
+
+    target.oncustomevent = attributeListener;
+    target.dispatchEvent(new Event('customEvent'));
+    expect(calls).toEqual(['attribute', 'listener']);
+
+    calls = [];
+    target.oncustomevent = null;
+    target.oncustomevent = attributeListener;
+    target.dispatchEvent(new Event('customEvent'));
+    expect(calls).toEqual(['listener', 'attribute']);
+  });
+
   it('should not be considered the same callback when adding it again via `addEventListener`', () => {
     const target = new EventTargetSubclass();
 
@@ -199,5 +264,32 @@ describe('EventHandlerAttributes', () => {
 
     expect(listener).toHaveBeenCalledTimes(3);
     expect(listener.mock.lastCall[0]).toBe(event);
+  });
+
+  it('should call the listener with the target as `this`', () => {
+    const target = new EventTargetSubclass();
+
+    const thisValues: Array<unknown> = [];
+    target.oncustomevent = function (this: unknown) {
+      thisValues.push(this);
+    };
+
+    target.dispatchEvent(new Event('customEvent'));
+
+    expect(thisValues).toEqual([target]);
+  });
+
+  it('should prevent the default action when the listener returns `false`', () => {
+    const target = new EventTargetSubclass();
+
+    const dispatchWith = (result: unknown): boolean => {
+      // $FlowExpectedError[incompatible-type]
+      target.oncustomevent = () => result;
+      return target.dispatchEvent(new Event('customEvent', {cancelable: true}));
+    };
+
+    expect(dispatchWith(false)).toBe(false);
+    expect(dispatchWith(undefined)).toBe(true);
+    expect(dispatchWith(0)).toBe(true);
   });
 });
