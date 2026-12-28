@@ -1668,6 +1668,30 @@ describe('processBackgroundImage', () => {
     });
   }
 
+  // Only commas outside of parentheses and quotes separate layers.
+  for (const [name, backgroundImage, expected] of [
+    ['a comma at the end', 'url(a.png), url(b.png),', ['a.png', 'b.png']],
+    ['only whitespace after the last comma', ' url(a.png) ,\n ', ['a.png']],
+    [
+      'commas in quotes',
+      `url("a,b.png"),url('c,(d.png')`,
+      ['a,b.png', 'c,(d.png'],
+    ],
+    ['an empty layer at the start', ', url(a.png)', ['a.png']],
+    [
+      'an empty layer in between',
+      'url(a.png), , url(b.png)',
+      ['a.png', 'b.png'],
+    ],
+    ['only a comma', ',', []],
+  ]) {
+    it(`should split layers with ${name}`, () => {
+      expect(processBackgroundImage(backgroundImage)).toEqual(
+        expected.map(uri => ({type: 'url', uri})),
+      );
+    });
+  }
+
   it('should parse a url with a missing closing parenthesis', () => {
     expect(processBackgroundImage('url(a.png')).toEqual([
       {type: 'url', uri: 'a.png'},
