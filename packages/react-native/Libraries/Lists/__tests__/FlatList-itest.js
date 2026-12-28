@@ -15,7 +15,7 @@ import type {FlatListProps} from 'react-native';
 import * as Fantom from '@react-native/fantom';
 import nullthrows from 'nullthrows';
 import * as React from 'react';
-import {createRef} from 'react';
+import {createRef, useEffect} from 'react';
 import {FlatList, Text, View} from 'react-native';
 
 function testPropPropagatedToMountingLayer<TValue>({
@@ -411,6 +411,82 @@ describe('<FlatList>', () => {
             </rn-view>
           </rn-scrollView>,
         );
+      });
+
+      describe('when there are spaces between the items', () => {
+        let timers: Fantom.TimerMock;
+
+        beforeEach(() => {
+          timers = Fantom.installTimerMock();
+        });
+
+        afterEach(() => {
+          timers.uninstall();
+        });
+
+        it('only unmounts the items outside of the window', () => {
+          const root = Fantom.createRoot({
+            viewportWidth: 400,
+            viewportHeight: 480,
+          });
+          const flatListRef = createRef<FlatList<{key: string}>>();
+          const mountedItems = new Set<number>();
+          const unmountedItems: Array<number> = [];
+          const Item = ({index}: Readonly<{index: number}>) => {
+            useEffect(() => {
+              mountedItems.add(index);
+              return () => {
+                mountedItems.delete(index);
+                unmountedItems.push(index);
+              };
+            }, [index]);
+            return <View style={{height: 100}} />;
+          };
+          Fantom.runTask(() => {
+            root.render(
+              <FlatList
+                ref={flatListRef}
+                data={Array.from({length: 100}, (_, i) => ({key: String(i)}))}
+                renderItem={({index}) => <Item index={index} />}
+                ItemSeparatorComponent={() => <View style={{height: 20}} />}
+                getItemLayout={(
+                  _data: ?Readonly<$ArrayLike<{key: string}>>,
+                  index: number,
+                ) => ({
+                  length: 100,
+                  offset: 120 * index,
+                  index,
+                })}
+                initialNumToRender={1}
+                windowSize={3}
+              />,
+            );
+          });
+
+          const scrollView = nullthrows(
+            nullthrows(flatListRef.current).getNativeScrollRef(),
+          );
+          const scrollTo = (y: number) => {
+            Fantom.scrollTo(scrollView, {x: 0, y, zoomScale: 1});
+            for (let i = 0; i < 100 && timers.getPendingTimerCount() > 0; i++) {
+              timers.runAllTimers();
+            }
+          };
+
+          // The viewport and the window around it start and end in an item.
+          scrollTo(120 * 40 + 50);
+          expect([...mountedItems].sort((a, b) => a - b)).toEqual([
+            0, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48,
+          ]);
+          unmountedItems.length = 0;
+
+          // They start and end between two items.
+          scrollTo(120 * 40 + 110);
+          expect([...mountedItems].sort((a, b) => a - b)).toEqual([
+            0, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49,
+          ]);
+          expect(unmountedItems).toEqual([36]);
+        });
       });
     });
 
