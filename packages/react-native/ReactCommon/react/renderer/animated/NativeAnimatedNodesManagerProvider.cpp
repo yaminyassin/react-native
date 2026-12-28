@@ -8,6 +8,7 @@
 #include "NativeAnimatedNodesManagerProvider.h"
 
 #include <glog/logging.h>
+#include <react/featureflags/ReactNativeFeatureFlags.h>
 #include <react/renderer/animated/MergedValueDispatcher.h>
 #include <react/renderer/animated/internal/AnimatedMountingOverrideDelegate.h>
 #include <react/renderer/animated/internal/primitives.h>
@@ -17,6 +18,19 @@
 #include <react/renderer/uimanager/UIManagerBinding.h>
 
 namespace facebook::react {
+
+namespace {
+
+/*
+ * A listener also hears these events for the views around their target.
+ */
+bool isBubblingPointerEvent(const RawEvent& rawEvent) {
+  return ReactNativeFeatureFlags::enableSharedPointerEventsBackend() &&
+      rawEvent.eventPayload->getType() == EventPayloadType::PointerEvent &&
+      rawEvent.type != "topPointerEnter" && rawEvent.type != "topPointerLeave";
+}
+
+} // namespace
 
 UIManagerNativeAnimatedDelegateImpl::UIManagerNativeAnimatedDelegateImpl(
     std::weak_ptr<NativeAnimatedNodesManager> manager)
@@ -158,13 +172,31 @@ NativeAnimatedNodesManagerProvider::getOrCreate(
       std::make_shared<EventListener>(
           [eventEmitterListenerContainerWeak =
                std::weak_ptr<EventEmitterListenerContainer>(
-                   eventEmitterListenerContainer_)](const RawEvent& rawEvent) {
+                   eventEmitterListenerContainer_),
+           managerWeak = std::weak_ptr<NativeAnimatedNodesManager>(
+               nativeAnimatedNodesManager_)](const RawEvent& rawEvent) {
             const auto& eventTarget = rawEvent.eventTarget;
             const auto& eventPayload = rawEvent.eventPayload;
             if (eventTarget && eventPayload) {
               if (auto eventEmitterListenerContainer =
                       eventEmitterListenerContainerWeak.lock();
                   eventEmitterListenerContainer != nullptr) {
+                if (isBubblingPointerEvent(rawEvent)) {
+                  // Animated is mostly the only listener, and has nothing to do
+                  // for most of these events.
+                  auto manager = managerWeak.lock();
+                  auto family = eventEmitterListenerContainer->size() > 1 ||
+                          (manager != nullptr &&
+                           manager->hasEventDrivers(rawEvent.type))
+                      ? rawEvent.shadowNodeFamily.lock()
+                      : nullptr;
+                  while (family != nullptr) {
+                    eventEmitterListenerContainer->willDispatchEvent(
+                        family->getTag(), rawEvent.type, *eventPayload);
+                    family = family->getParent();
+                  }
+                  return false;
+                }
                 return eventEmitterListenerContainer->willDispatchEvent(
                     eventTarget->getTag(), rawEvent.type, *eventPayload);
               }
