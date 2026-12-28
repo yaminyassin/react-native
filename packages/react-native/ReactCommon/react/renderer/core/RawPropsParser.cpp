@@ -48,8 +48,8 @@ const RawValue* RawPropsParser::at(
         return nullptr;
       }
     }
-    // This is not thread-safe part; this happens only during initialization of
-    // a `ComponentDescriptor` where it is actually safe.
+    // This is not thread-safe part; this happens only in `readKeys`, which
+    // other threads wait for.
     keys_.push_back(key);
     react_native_assert(size < std::numeric_limits<RawPropsValueIndex>::max());
     nameToIndex_.insert(key, static_cast<RawPropsValueIndex>(size));
@@ -88,12 +88,34 @@ const RawValue* RawPropsParser::at(
                                                 : &rawProps.values_[valueIndex];
 }
 
-void RawPropsParser::postPrepare() noexcept {
+void RawPropsParser::readKeys() const noexcept {
+  if (ready_) {
+    // Copied or moved from a parser that had read its keys.
+    return;
+  }
+
+  // Create a stub parser context.
+  // Since this prepares the parser by passing in
+  // empty props, no prop parsers should actually reference the
+  // ContextContainer or SurfaceId here.
+  ContextContainer contextContainer{};
+  PropsParserContext parserContext{-1, contextContainer};
+
+  // Not `emptyRawProps.parse(*this)`, which would wait for this function.
+  RawProps emptyRawProps{};
+  emptyRawProps.parser_ = this;
+
+  constructProps_(parserContext, emptyRawProps);
   ready_ = true;
   nameToIndex_.reindex();
 }
 
 void RawPropsParser::preparse(const RawProps& rawProps) const noexcept {
+  if (constructProps_ != nullptr) {
+    // Threads can parse the first props of a component at the same time.
+    std::call_once(readKeysOnce_.value, [this] { readKeys(); });
+  }
+
   const size_t keyCount = keys_.size();
   rawProps.keyIndexToValueIndex_.resize(keyCount, kRawPropsValueIndexEmpty);
 

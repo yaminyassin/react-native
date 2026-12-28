@@ -15,6 +15,7 @@
 #include <react/renderer/core/RawPropsKeyMap.h>
 #include <react/renderer/core/RawPropsPrimitives.h>
 #include <react/renderer/core/RawValue.h>
+#include <mutex>
 #include <string_view>
 
 namespace facebook::react {
@@ -33,24 +34,20 @@ class RawPropsParser final {
   [[deprecated]] explicit RawPropsParser(bool /* ignored */) : RawPropsParser() {}
 
   /*
+   * Sets the type of the props to parse. The parser reads the keys of this type
+   * when it parses for the first time, because apps register many components
+   * that they never render.
    * To be used by `ConcreteComponentDescriptor` only.
    */
   template <typename PropsT>
   void prepare() noexcept
   {
     static_assert(std::is_base_of<Props, PropsT>::value, "PropsT must be a descendant of Props");
-    RawProps emptyRawProps{};
-
-    // Create a stub parser context.
-    // Since this prepares the parser by passing in
-    // empty props, no prop parsers should actually reference the
-    // ContextContainer or SurfaceId here.
-    ContextContainer contextContainer{};
-    PropsParserContext parserContext{-1, contextContainer};
-
-    emptyRawProps.parse(*this);
-    PropsT(parserContext, {}, emptyRawProps);
-    postPrepare();
+    if (constructProps_ == nullptr) {
+      constructProps_ = [](const PropsParserContext &context, const RawProps &rawProps) noexcept {
+        PropsT(context, {}, rawProps);
+      };
+    }
   }
 
  private:
@@ -65,9 +62,9 @@ class RawPropsParser final {
   void preparse(const RawProps &rawProps) const noexcept;
 
   /*
-   * Non-generic part of `prepare`.
+   * Finds out which keys the props type reads, and in which order.
    */
-  void postPrepare() noexcept;
+  void readKeys() const noexcept;
 
   /*
    * To be used by `RawProps` only.
@@ -77,6 +74,19 @@ class RawPropsParser final {
   mutable std::vector<std::string_view> keys_{};
   mutable RawPropsKeyMap nameToIndex_{};
   mutable bool ready_{false};
+
+  /*
+   * `std::once_flag` can be neither copied nor moved, but a parser is moved into
+   * its `ComponentDescriptor`. The new parser gets a new flag.
+   */
+  struct OnceFlag {
+    OnceFlag() = default;
+    OnceFlag(const OnceFlag & /*other*/) noexcept {}
+    std::once_flag value;
+  };
+
+  void (*constructProps_)(const PropsParserContext &context, const RawProps &rawProps) noexcept = nullptr;
+  mutable OnceFlag readKeysOnce_;
 };
 
 } // namespace facebook::react
