@@ -16,6 +16,7 @@ import com.facebook.common.logging.FLog
 import com.facebook.react.R
 import com.facebook.react.bridge.UiThreadUtil
 import com.facebook.react.common.ReactConstants
+import com.facebook.react.internal.featureflags.ReactNativeFeatureFlags
 import com.facebook.react.touch.ReactHitSlopView
 
 /**
@@ -333,10 +334,11 @@ public object TouchTargetHelper {
     }
 
     var pointerEvents =
-        if (view is ReactPointerEventsView) {
-          view.pointerEvents
-        } else {
-          PointerEvents.AUTO
+        when {
+          view is ReactPointerEventsView -> view.pointerEvents
+          view is HasPointerEvents && ReactNativeFeatureFlags.enableSharedPointerEventsBackend() ->
+              view.pointerEvents
+          else -> PointerEvents.AUTO
         }
 
     // Views that are disabled should never be the target of pointer events. However, their children
