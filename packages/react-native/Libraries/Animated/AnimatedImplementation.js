@@ -406,6 +406,9 @@ const parallelImpl = function (
   config?: ?ParallelConfig,
 ): CompositeAnimation {
   let doneCount = 0;
+  // Set while stop() ends the animations. Each one calls back, and stopping the
+  // rest from there would nest once per animation, up to a stack overflow.
+  let isStopping = false;
   // Make sure we only call stop() at most once for each animation
   const hasEnded: {[key: number]: boolean} = {};
   const stopTogether = !(config && config.stopTogether === false);
@@ -427,7 +430,7 @@ const parallelImpl = function (
             return;
           }
 
-          if (!endResult.finished && stopTogether) {
+          if (!endResult.finished && stopTogether && !isStopping) {
             result.stop();
           }
         };
@@ -441,10 +444,15 @@ const parallelImpl = function (
     },
 
     stop: function (): void {
-      animations.forEach((animation, idx) => {
-        !hasEnded[idx] && animation.stop();
-        hasEnded[idx] = true;
-      });
+      isStopping = true;
+      try {
+        animations.forEach((animation, idx) => {
+          !hasEnded[idx] && animation.stop();
+          hasEnded[idx] = true;
+        });
+      } finally {
+        isStopping = false;
+      }
     },
 
     reset: function (): void {
