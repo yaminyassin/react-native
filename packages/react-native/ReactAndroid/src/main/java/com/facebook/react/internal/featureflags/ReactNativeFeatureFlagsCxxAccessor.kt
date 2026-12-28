@@ -4,7 +4,7 @@
  * This source code is licensed under the MIT license found in the
  * LICENSE file in the root directory of this source tree.
  *
- * @generated SignedSource<<84defbcc94414962159d5f31aaf55aeb>>
+ * @generated SignedSource<<6b413bb44036415a3496f6990f8b9f84>>
  */
 
 /**
@@ -78,6 +78,7 @@ internal class ReactNativeFeatureFlagsCxxAccessor : ReactNativeFeatureFlagsAcces
   private var enablePreparedTextLayoutCache: Boolean? = null
   private var enablePropsUpdateReconciliationAndroidCache: Boolean? = null
   private var enableResizeObserverByDefaultCache: Boolean? = null
+  private var enableSharedPointerEventsBackendCache: Boolean? = null
   private var enableSwiftUIBasedFiltersCache: Boolean? = null
   private var enableTimerSleepAndroidCache: Boolean? = null
   private var enableViewCullingCache: Boolean? = null
@@ -650,6 +651,15 @@ internal class ReactNativeFeatureFlagsCxxAccessor : ReactNativeFeatureFlagsAcces
     if (cached == null) {
       cached = ReactNativeFeatureFlagsCxxInterop.enableResizeObserverByDefault()
       enableResizeObserverByDefaultCache = cached
+    }
+    return cached
+  }
+
+  override fun enableSharedPointerEventsBackend(): Boolean {
+    var cached = enableSharedPointerEventsBackendCache
+    if (cached == null) {
+      cached = ReactNativeFeatureFlagsCxxInterop.enableSharedPointerEventsBackend()
+      enableSharedPointerEventsBackendCache = cached
     }
     return cached
   }

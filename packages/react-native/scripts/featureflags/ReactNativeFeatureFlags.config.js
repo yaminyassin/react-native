@@ -673,6 +673,17 @@ const definitions: FeatureFlagDefinitions = {
       },
       ossReleaseStage: 'canary',
     },
+    enableSharedPointerEventsBackend: {
+      defaultValue: false,
+      metadata: {
+        dateAdded: '2026-12-24',
+        description:
+          'Derive W3C pointer events in the shared pointer events backend, on platforms that send it their pointer input.',
+        expectedReleaseValue: true,
+        purpose: 'experimentation',
+      },
+      ossReleaseStage: 'none',
+    },
     enableSwiftUIBasedFilters: {
       defaultValue: true,
       metadata: {

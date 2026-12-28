@@ -4,7 +4,7 @@
  * This source code is licensed under the MIT license found in the
  * LICENSE file in the root directory of this source tree.
  *
- * @generated SignedSource<<f5bc17acbc423a770ffcff24f5069454>>
+ * @generated SignedSource<<93ed384ccb977532cb2ad93e957f89df>>
  */
 
 /**
@@ -377,6 +377,12 @@ public object ReactNativeFeatureFlags {
    */
   @JvmStatic
   public fun enableResizeObserverByDefault(): Boolean = accessor.enableResizeObserverByDefault()
+
+  /**
+   * Derive W3C pointer events in the shared pointer events backend, on platforms that send it their pointer input.
+   */
+  @JvmStatic
+  public fun enableSharedPointerEventsBackend(): Boolean = accessor.enableSharedPointerEventsBackend()
 
   /**
    * When enabled, it will use SwiftUI for filter effects like blur on iOS.

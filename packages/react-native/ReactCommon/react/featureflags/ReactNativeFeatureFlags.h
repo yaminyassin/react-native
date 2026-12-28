@@ -4,7 +4,7 @@
  * This source code is licensed under the MIT license found in the
  * LICENSE file in the root directory of this source tree.
  *
- * @generated SignedSource<<61680bacc6de25d774aa8c906f0c4f8e>>
+ * @generated SignedSource<<73fa4f2fc5e92cb2ccffe007e2eadaf3>>
  */
 
 /**
@@ -330,6 +330,11 @@ class ReactNativeFeatureFlags {
    * Enables the ResizeObserver Web API in React Native.
    */
   RN_EXPORT static bool enableResizeObserverByDefault();
+
+  /**
+   * Derive W3C pointer events in the shared pointer events backend, on platforms that send it their pointer input.
+   */
+  RN_EXPORT static bool enableSharedPointerEventsBackend();
 
   /**
    * When enabled, it will use SwiftUI for filter effects like blur on iOS.
