@@ -1141,13 +1141,14 @@ void FabricMountingManager::drainPreallocateViewsQueue() {
     std::swap(queuedViews, preallocatedViewsQueue_);
   }
 
-  bool pullModel =
-      ReactNativeFeatureFlags::enableMountingCoordinatorPullModelAndroid();
   {
     std::lock_guard allocatedViewsLock(allocatedViewsMutex_);
     for (auto& [shadowView, family] : queuedViews) {
       auto queuedFamily = family.lock();
-      if (pullModel && queuedFamily == nullptr) {
+      // The family is gone when React dropped the render, or when commits have
+      // already created and deleted the view. Nothing would delete a view that
+      // is created now.
+      if (queuedFamily == nullptr) {
         continue;
       }
       // Once a family is part of a committed tree, its view is executeMount's
@@ -1156,7 +1157,7 @@ void FabricMountingManager::drainPreallocateViewsQueue() {
       // registering the tag now would leave it allocated with no view behind
       // it, and its next Create would be skipped. executeMount takes
       // allocatedViewsMutex_ after the commit has marked the family mounted.
-      if (queuedFamily != nullptr && queuedFamily->hasBeenMounted()) {
+      if (queuedFamily->hasBeenMounted()) {
         continue;
       }
       auto allocatedViewsIterator =
@@ -1202,22 +1203,20 @@ void FabricMountingManager::destroyUnmountedShadowNode(
   {
     std::lock_guard allocatedViewsLock(allocatedViewsMutex_);
     auto allocatedViewsIterator = allocatedViewRegistry_.find(surfaceId);
-    if (pullModel) {
-      if (allocatedViewsIterator == allocatedViewRegistry_.end()) {
-        return;
-      }
-      auto allocatedView = allocatedViewsIterator->second.find(tag);
-      // In the pull model, a committed family can have a preallocated view that
-      // no mount created (its Create and Delete were never pulled), and a
-      // mounted view's family can be destroyed before its Delete is pulled.
-      if (allocatedView == allocatedViewsIterator->second.end() ||
-          allocatedView->second.state != AllocatedViewState::Preallocated) {
-        return;
-      }
-      allocatedViewsIterator->second.erase(allocatedView);
-    } else if (allocatedViewsIterator != allocatedViewRegistry_.end()) {
-      allocatedViewsIterator->second.erase(tag);
+    if (allocatedViewsIterator == allocatedViewRegistry_.end()) {
+      return;
     }
+    auto allocatedView = allocatedViewsIterator->second.find(tag);
+    // If the family is destroyed before the queue drains, the drain skips its
+    // view and there is nothing to delete.
+    // In the pull model, a committed family can have a preallocated view that
+    // no mount created (its Create and Delete were never pulled), and a
+    // mounted view's family can be destroyed before its Delete is pulled.
+    if (allocatedView == allocatedViewsIterator->second.end() ||
+        allocatedView->second.state != AllocatedViewState::Preallocated) {
+      return;
+    }
+    allocatedViewsIterator->second.erase(allocatedView);
   }
 
   // ThreadScope::WithClassLoader is necessary because

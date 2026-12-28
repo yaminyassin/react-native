@@ -47,9 +47,8 @@ class FabricMountingManager final {
   /*
    * Drains preallocatedViewsQueue_: preallocates each queued view on the Java
    * side and registers its tag in allocatedViewRegistry_ so that executeMount
-   * skips the redundant Create mount item for this tag. In the pull model, it
-   * skips the views whose family was destroyed. Must be called on the UI
-   * thread.
+   * skips the redundant Create mount item for this tag. Skips the views whose
+   * family was destroyed. Must be called on the UI thread.
    */
   void drainPreallocateViewsQueue();
 
