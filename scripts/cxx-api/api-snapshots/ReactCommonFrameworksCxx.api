@@ -1856,6 +1856,7 @@ class facebook::react::ParagraphShadowNode::Content {
 }
 
 class facebook::react::PlatformTimerRegistry {
+  public virtual void createAnimationFrameTimer(uint32_t timerID);
   public virtual void createRecurringTimer(uint32_t timerID, double delayMS) = 0;
   public virtual void createTimer(uint32_t timerID, double delayMS) = 0;
   public virtual void deleteTimer(uint32_t timerID) = 0;

@@ -30,9 +30,18 @@ static NSTimeInterval RCTMonotonicTime()
   return std::chrono::duration<NSTimeInterval>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
+/**
+ * The next frame while the display link is off. Its frames are on a fixed grid, so timers that run on
+ * every frame keep their pace, run once per frame and share one wake-up.
+ */
+static NSTimeInterval RCTNextFrameTime()
+{
+  return (floor(RCTMonotonicTime() / kFrameDuration) + 1) * kFrameDuration;
+}
+
 @interface _RCTTimer : NSObject
 
-@property (nonatomic, assign, readonly) NSTimeInterval target;
+@property (nonatomic, assign) NSTimeInterval target;
 @property (nonatomic, assign, readonly) BOOL repeats;
 @property (nonatomic, copy, readonly) NSNumber *callbackID;
 @property (nonatomic, assign, readonly) NSTimeInterval interval;
@@ -100,6 +109,7 @@ static NSTimeInterval RCTMonotonicTime()
   NSMutableDictionary<NSNumber *, _RCTTimer *> *_timers;
   NSTimer *_sleepTimer;
   NSTimeInterval _sleepTimerTarget;
+  NSTimeInterval _lastFrameTarget;
   BOOL _sendIdleEvents;
   BOOL _inBackground;
   id<RCTTimingDelegate> _timingDelegate;
@@ -256,14 +266,19 @@ static NSTimeInterval RCTMonotonicTime()
       if (a.target > b.target) {
         return NSOrderedDescending;
       }
-      return NSOrderedSame;
+      // Frames of the same time run in the order in which they were requested.
+      return [a.callbackID compare:b.callbackID];
     }] valueForKey:@"callbackID"];
     [_timingDelegate callTimers:sortedTimers];
   }
 
   for (_RCTTimer *timer in timersToCall) {
     if (timer.repeats) {
-      [timer reschedule];
+      if (_inBackground && timer.interval == 0) {
+        timer.target = RCTNextFrameTime();
+      } else {
+        [timer reschedule];
+      }
       if (timer.target < nextScheduledTarget) {
         nextScheduledTarget = timer.target;
       }
@@ -312,7 +327,13 @@ static NSTimeInterval RCTMonotonicTime()
 - (void)scheduleSleepTimer:(NSTimeInterval)sleepTarget
 {
   @synchronized(self) {
-    NSTimeInterval delay = MAX(sleepTarget - RCTMonotonicTime(), 0);
+    NSTimeInterval delay = sleepTarget - RCTMonotonicTime();
+    if (delay <= 0) {
+      // In the background, iOS fires the sleep timer late, so its target can already have passed. A timer that
+      // is due moves it forward even then, but only once: with the target 0, it already fires as soon as it can.
+      delay = 0;
+      sleepTarget = 0;
+    }
     if ((_sleepTimer == nil) || !_sleepTimer.valid) {
       _sleepTimer = [NSTimer timerWithTimeInterval:delay
                                             target:[_RCTTimingProxy proxyWithTarget:self]
@@ -321,8 +342,11 @@ static NSTimeInterval RCTMonotonicTime()
                                            repeats:NO];
       _sleepTimerTarget = sleepTarget;
       [[NSRunLoop currentRunLoop] addTimer:_sleepTimer forMode:NSDefaultRunLoopMode];
-    } else if (sleepTarget <= _sleepTimerTarget) {
-      // Convert to a date only when setting the run loop's wakeup.
+    } else if (
+        sleepTarget < _sleepTimerTarget ||
+        (sleepTarget == _sleepTimerTarget && delay > 0 && sleepTarget != RCTNextFrameTime())) {
+      // Convert to a date only when setting the run loop's wakeup. Set it again for an equal target, because the run
+      // loop's clock stands still while the device sleeps, but not for each timer of the next frame.
       _sleepTimer.fireDate = [NSDate dateWithTimeIntervalSinceNow:delay];
       _sleepTimerTarget = sleepTarget;
     }
@@ -360,8 +384,26 @@ static NSTimeInterval RCTMonotonicTime()
                                                   interval:jsDuration
                                                 targetTime:targetTime
                                                    repeats:repeats];
+  [self addTimer:timer];
+}
+
+/**
+ * The display link limits an animation loop to one call per frame. While it is off, the timer has to wait
+ * for the next frame itself. A timeout without delay doesn't wait, because background work can depend on it.
+ */
+- (void)createTimerForAnimationFrame:(nonnull NSNumber *)callbackID
+{
+  _RCTTimer *timer = [[_RCTTimer alloc] initWithCallbackID:callbackID interval:0 targetTime:0 repeats:NO];
+  // When the app becomes active, the last frame can still wait for its time. Don't overtake it.
+  _lastFrameTarget = MAX(_lastFrameTarget, _inBackground ? RCTNextFrameTime() : timer.target);
+  timer.target = _lastFrameTarget;
+  [self addTimer:timer];
+}
+
+- (void)addTimer:(_RCTTimer *)timer
+{
   @synchronized(_timers) {
-    _timers[callbackID] = timer;
+    _timers[timer.callbackID] = timer;
   }
 
   if (_inBackground) {

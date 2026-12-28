@@ -60,6 +60,11 @@ void ObjCTimerRegistry::createRecurringTimer(uint32_t timerID, double delayMS)
   [timing createTimerForNextFrame:@(timerID) duration:toSeconds(delayMS) jsSchedulingTime:nil repeats:YES];
 }
 
+void ObjCTimerRegistry::createAnimationFrameTimer(uint32_t timerID)
+{
+  [timing createTimerForAnimationFrame:@(timerID)];
+}
+
 void ObjCTimerRegistry::setTimerManager(std::weak_ptr<facebook::react::TimerManager> timerManager)
 {
   [jsTimerExecutor_ setTimerManager:timerManager];

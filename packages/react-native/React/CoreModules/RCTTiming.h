@@ -28,6 +28,7 @@ NS_ASSUME_NONNULL_BEGIN
                        duration:(NSTimeInterval)jsDuration
                jsSchedulingTime:(nullable NSDate *)jsSchedulingTime
                         repeats:(BOOL)repeats;
+- (void)createTimerForAnimationFrame:(NSNumber *)callbackID;
 - (void)deleteTimer:(double)timerID;
 
 @end
