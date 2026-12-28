@@ -111,7 +111,16 @@ RCT_EXPORT_MODULE(BlobModule)
     return nil;
   }
   if (offset != 0 || (size != -1 && size != data.length)) {
-    data = [data subdataWithRange:NSMakeRange(offset, size)];
+    const NSRange range = NSMakeRange(offset, size);
+    // For a slice of 32 KB or more, subdataWithRange: copies all of a mutable data, such as a network response, and the
+    // slice keeps that copy alive. Copy only the range instead. Immutable data, which is shared without a copy, and
+    // ranges outside of the data, which raise, are left to subdataWithRange:.
+    // classForCoder is used because immutable CFData is a kind of NSMutableData too.
+    if (data.classForCoder == [NSMutableData class] && range.location <= data.length &&
+        range.length <= data.length - range.location) {
+      return [[NSData alloc] initWithBytes:(const char *)data.bytes + range.location length:range.length];
+    }
+    data = [data subdataWithRange:range];
   }
   return data;
 }
