@@ -17,7 +17,7 @@ import * as ReactNativeFeatureFlags from '../../../src/private/featureflags/Reac
 import * as Fantom from '@react-native/fantom';
 import nullthrows from 'nullthrows';
 import * as React from 'react';
-import {createRef} from 'react';
+import {createRef, useMemo} from 'react';
 import {Animated, Easing, View, useAnimatedValue} from 'react-native';
 
 // Deferred start outputs the initial value on the first animation frame and
@@ -569,6 +569,152 @@ test('moving box by 50 points with offset 10', () => {
   expect(finishValue?.finished).toBe(true);
   expect(finishValue?.value).toBe(50); // must not include offset.
   expect(finishValue?.offset).toBe(10);
+});
+
+describe('Animated.event', () => {
+  describe('when the value of a linked view stays the same', () => {
+    const scrollViewRef = createRef<HostInstance>();
+    const viewRef = createRef<HostInstance>();
+
+    // The view fades in over the first 100 points.
+    component MyApp(
+      scrollY: Animated.Value,
+      width: number = 10,
+      showView: boolean = true,
+    ) {
+      // Stays the same node when React renders again. A new node would always be
+      // updated.
+      const opacity = useMemo(
+        () =>
+          scrollY.interpolate({
+            inputRange: [0, 100],
+            outputRange: [0, 0.5],
+            extrapolate: 'clamp',
+          }),
+        [scrollY],
+      );
+      return (
+        <View style={{flex: 1}}>
+          {showView && (
+            <Animated.View
+              ref={viewRef}
+              nativeID="header"
+              style={{width, height: 10, opacity}}
+            />
+          )}
+          <Animated.ScrollView
+            ref={scrollViewRef}
+            onScroll={Animated.event(
+              [{nativeEvent: {contentOffset: {y: scrollY}}}],
+              {useNativeDriver: true},
+            )}>
+            <View style={{height: 1000, width: 100}} />
+          </Animated.ScrollView>
+        </View>
+      );
+    }
+
+    // The event, the frame that commits its updates, and the commit.
+    const scrollTo = (y: number) => {
+      Fantom.scrollTo(nullthrows(scrollViewRef.current), {x: 0, y});
+      Fantom.unstable_produceFramesForDuration(16);
+      Fantom.runWorkLoop();
+    };
+    const getDirectOpacity = () =>
+      Fantom.unstable_getDirectManipulationProps(nullthrows(viewRef.current))
+        .opacity;
+    // The ScrollView can also be updated, with its new scroll position.
+    const takeHeaderUpdates = (root: Fantom.Root) =>
+      root
+        .takeMountingManagerLogs()
+        .filter(log => log.includes('nativeID: "header"'));
+    const getMountedOutput = (root: Fantom.Root) =>
+      JSON.stringify(
+        root.getRenderedOutput({props: ['opacity', 'width']}).toJSON(),
+      );
+
+    // Without the shared backend, each event commits every linked view.
+    if (ReactNativeFeatureFlags.useSharedAnimatedBackend()) {
+      it('does not mount the view again', () => {
+        const root = Fantom.createRoot();
+        const scrollY = new Animated.Value(0);
+        Fantom.runTask(() => {
+          root.render(<MyApp scrollY={scrollY} />);
+        });
+        scrollTo(100);
+        expect(getDirectOpacity()).toBe(0.5);
+        expect(getMountedOutput(root)).toContain('"opacity":"0.5"');
+        takeHeaderUpdates(root);
+
+        scrollTo(200);
+        scrollTo(300);
+        expect(takeHeaderUpdates(root)).toEqual([]);
+
+        scrollTo(20);
+        expect(getDirectOpacity()).toBeCloseTo(0.1);
+        expect(takeHeaderUpdates(root)).toEqual([
+          'Update {type: "View", nativeID: "header"}',
+        ]);
+      });
+    }
+
+    it('keeps the value when React updates the view', () => {
+      const root = Fantom.createRoot();
+      const scrollY = new Animated.Value(0);
+      Fantom.runTask(() => {
+        root.render(<MyApp scrollY={scrollY} />);
+      });
+      scrollTo(100);
+      scrollTo(200);
+
+      Fantom.runTask(() => {
+        root.render(<MyApp scrollY={scrollY} width={20} />);
+      });
+      scrollTo(300);
+      expect(getMountedOutput(root)).toContain('"width":"20');
+      expect(getMountedOutput(root)).toContain('"opacity":"0.5"');
+    });
+
+    it('replaces an older value that React renders', () => {
+      const root = Fantom.createRoot();
+      const scrollY = new Animated.Value(0);
+      Fantom.runTask(() => {
+        root.render(<MyApp scrollY={scrollY} />);
+      });
+      scrollTo(100);
+      Fantom.runTask(() => {
+        root.render(<MyApp scrollY={scrollY} width={20} />);
+      });
+
+      // A value listener is behind: it has only received the offset 50 so far.
+      scrollY.__onAnimatedValueUpdateReceived(50);
+      Fantom.runTask(() => {
+        root.render(<MyApp scrollY={scrollY} width={30} />);
+      });
+      scrollTo(200);
+      expect(getMountedOutput(root)).toContain('"width":"30');
+      expect(getMountedOutput(root)).toContain('"opacity":"0.5"');
+    });
+
+    it('applies the value to a view that is mounted again', () => {
+      const root = Fantom.createRoot();
+      const scrollY = new Animated.Value(0);
+      Fantom.runTask(() => {
+        root.render(<MyApp scrollY={scrollY} />);
+      });
+      scrollTo(100);
+      Fantom.runTask(() => {
+        root.render(<MyApp scrollY={scrollY} showView={false} />);
+      });
+      scrollTo(200);
+      Fantom.runTask(() => {
+        root.render(<MyApp scrollY={scrollY} />);
+      });
+      scrollTo(300);
+      expect(getDirectOpacity()).toBe(0.5);
+      expect(getMountedOutput(root)).toContain('"opacity":"0.5"');
+    });
+  });
 });
 
 describe('Value.flattenOffset', () => {

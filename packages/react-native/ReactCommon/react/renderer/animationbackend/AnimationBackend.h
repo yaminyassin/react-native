@@ -13,6 +13,7 @@
 #include <React/RendererCore.h>
 #include <react/renderer/uimanager/UIManager.h>
 #include <react/renderer/uimanager/UIManagerAnimationBackend.h>
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -49,6 +50,7 @@ class AnimationBackend : public UIManagerAnimationBackend {
   void requestAsyncFlushForSurfaces(const std::set<SurfaceId> &surfaces);
   void clearRegistry(SurfaceId surfaceId) override;
   void clearRegistryOnSurfaceStop(SurfaceId surfaceId) override;
+  uint32_t getRegistryClearCount() const override;
   void registerJSInvoker(std::shared_ptr<CallInvoker> jsInvoker) override;
   const LayoutableShadowNode::TransformOverrideProvider *getTransformOverrideProvider() const override;
 
@@ -72,6 +74,8 @@ class AnimationBackend : public UIManagerAnimationBackend {
   void applyMutations(std::vector<AnimationMutations> batches);
   std::vector<CallbackWithId> callbacks;
   std::shared_ptr<AnimatedPropsRegistry> animatedPropsRegistry_;
+  // Set by commits of React, read by clients on the UI thread.
+  std::atomic<uint32_t> registryClearCount_{0};
   std::shared_ptr<AnimationChoreographer> animationChoreographer_;
   std::unique_ptr<AnimationBackendCommitHook> commitHook_;
   std::weak_ptr<UIManager> uiManager_;

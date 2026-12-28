@@ -108,7 +108,12 @@ class AnimatedNode {
   std::unordered_set<Tag> children_{};
 
  private:
+  friend class NativeAnimatedNodesManager;
+
   // Should remain unchanged after initialized in constructor
   folly::dynamic config_;
+
+  // Whether an input of this node changed since its last update.
+  bool needsUpdate_{true};
 };
 } // namespace facebook::react

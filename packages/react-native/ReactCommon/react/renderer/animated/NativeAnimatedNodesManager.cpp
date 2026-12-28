@@ -34,6 +34,7 @@
 #include <react/renderer/animated/nodes/TransformAnimatedNode.h>
 #include <react/renderer/animated/nodes/ValueAnimatedNode.h>
 #include <react/renderer/core/EventEmitter.h>
+#include <utility>
 
 namespace facebook::react {
 
@@ -674,9 +675,55 @@ bool NativeAnimatedNodesManager::isAnimationUpdateNeeded() const noexcept {
       isEventAnimationInProgress_;
 }
 
+bool NativeAnimatedNodesManager::updateNodeIfNeeded(
+    AnimatedNode& node,
+    bool connectedToFinishedAnimation) noexcept {
+  const auto needsUpdate = std::exchange(node.needsUpdate_, false);
+
+  if (isValueNodeType(node.type())) {
+    auto& valueNode = static_cast<ValueAnimatedNode&>(node);
+    if (needsUpdate || valueNode.needsUpdateWithSameInput()) {
+      valueNode.update();
+    }
+    return valueNode.publishValue();
+  }
+
+  if (node.type() == AnimatedNodeType::Props) {
+    auto& propsNode = static_cast<PropsAnimatedNode&>(node);
+    if (propsNode.connectedViewTag() !=
+        animated::undefinedAnimatedNodeIdentifier) {
+      hasFinishedView_ |= connectedToFinishedAnimation;
+      // A commit of React can put an older value back. The shared backend tells
+      // when React has committed. Without it, updates that go to the shadow
+      // tree are never skipped: the end of an animation, and layout props.
+      const auto mayHaveOlderValue = useSharedAnimatedBackend_
+          ? std::exchange(propsNode.registryClearCount_, registryClearCount_) !=
+              registryClearCount_
+          : connectedToFinishedAnimation || propsNode.layoutStyleUpdated_;
+      if (needsUpdate || mayHaveOlderValue) {
+        propsNode.update(/*forceFabricCommit*/ connectedToFinishedAnimation);
+      } else {
+        hasSkippedView_ = true;
+      }
+    }
+    return needsUpdate;
+  }
+
+  // A tracking node restarts its animation, also with the same `toValue`.
+  if (needsUpdate || node.type() == AnimatedNodeType::Tracking) {
+    node.update();
+  }
+  return needsUpdate;
+}
+
 void NativeAnimatedNodesManager::updateNodes(
     const std::set<int>& finishedAnimationValueNodes) noexcept {
   auto nodesQueue = std::deque<NodesQueueItem>{};
+  hasSkippedView_ = false;
+  hasFinishedView_ = false;
+  if (const auto animationBackend = animationBackend_.lock()) {
+    registryClearCount_ = animationBackend->getRegistryClearCount();
+  }
 
   const auto is_node_connected_to_finished_animation =
       [&finishedAnimationValueNodes](
@@ -705,6 +752,7 @@ void NativeAnimatedNodesManager::updateNodes(
 
   for (const auto& nodeTag : updatedNodeTags_) {
     if (auto node = getAnimatedNode<AnimatedNode>(nodeTag)) {
+      node->needsUpdate_ = true;
       if (node->bfsColor != animatedGraphBFSColor_) {
         node->bfsColor = animatedGraphBFSColor_;
 #ifdef REACT_NATIVE_DEBUG
@@ -786,18 +834,13 @@ void NativeAnimatedNodesManager::updateNodes(
   while (!nodesQueue.empty()) {
     auto nextNode = nodesQueue.front();
     nodesQueue.pop_front();
-    if (nextNode.connectedToFinishedAnimation &&
-        nextNode.node->type() == AnimatedNodeType::Props) {
-      if (auto propsNode = dynamic_cast<PropsAnimatedNode*>(nextNode.node)) {
-        propsNode->update(/*forceFabricCommit*/ true);
-      };
-    } else {
-      nextNode.node->update();
-    }
+    const auto hasChanged = updateNodeIfNeeded(
+        *nextNode.node, nextNode.connectedToFinishedAnimation);
 
     for (auto childTag : nextNode.node->getChildren()) {
       if (auto child = getAnimatedNode<AnimatedNode>(childTag)) {
         child->activeIncomingNodes--;
+        child->needsUpdate_ |= hasChanged;
         if (child->activeIncomingNodes == 0 &&
             child->bfsColor != animatedGraphBFSColor_) {
           child->bfsColor = animatedGraphBFSColor_;
@@ -884,7 +927,7 @@ bool NativeAnimatedNodesManager::onAnimationFrame(double timestamp) {
     }
   }
 
-  return commitProps();
+  return commitProps() || hasSkippedView_;
 }
 
 folly::dynamic NativeAnimatedNodesManager::getManagedProps(
@@ -983,9 +1026,6 @@ void NativeAnimatedNodesManager::schedulePropsCommit(
     bool forceFabricCommit,
     ShadowNodeFamily::Weak shadowNodeFamily) noexcept {
   if (useSharedAnimatedBackend_) {
-    if (forceFabricCommit) {
-      shouldRequestAsyncFlush_.insert(viewTag);
-    }
     auto& current = layoutStyleUpdated
         ? updateViewPropsForBackend_[viewTag]
         : updateViewPropsDirectForBackend_[viewTag];
@@ -1027,9 +1067,7 @@ void NativeAnimatedNodesManager::insertMutations(
 
     if (auto family = weakFamily.lock()) {
       propsBuilder.storeDynamic(update.second);
-      if (shouldRequestAsyncFlush_.contains(tag)) {
-        mutations.asyncFlushSurfaces.insert(family->getSurfaceId());
-      }
+      uncommittedSurfaces_.insert(family->getSurfaceId());
       mutations.batch.push_back(
           AnimationMutation{
               .tag = tag,
@@ -1125,7 +1163,7 @@ AnimationMutations NativeAnimatedNodesManager::pullAnimationMutations(
     mutations =
         onAnimationFrameForBackend(propsBuilder, timestamp, stepAnimations);
 
-    if (mutations.batch.empty()) {
+    if (mutations.batch.empty() && !hasSkippedView_) {
       // The last animation tick didn't result in any changes to the UI.
       // It is safe to assume any event animation that was in progress has
       // completed.
@@ -1157,11 +1195,14 @@ AnimationMutations NativeAnimatedNodesManager::pullAnimationMutations(
       updateViewPropsForBackend_.clear();
       updateViewPropsDirectForBackend_.clear();
     }
+
+    if (hasFinishedView_) {
+      mutations.asyncFlushSurfaces = std::exchange(uncommittedSurfaces_, {});
+    }
   } else {
     // There is no active animation. Stop the render callback.
     stopRenderCallbackIfNeeded(false);
   }
-  shouldRequestAsyncFlush_.clear();
   return mutations;
 }
 

@@ -45,6 +45,7 @@ InterpolationAnimatedNode::InterpolationAnimatedNode(
       colorOutputRanges_.push_back(static_cast<int>(rangeValue.asInt()));
     }
   } else if (outputType == "platform_color") {
+    isPlatformColorValue_ = true;
     for (const auto& rangeValue : nodeConfig["outputRange"]) {
       platformColorOutputRanges_.push_back(rangeValue);
     }
