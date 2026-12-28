@@ -73,6 +73,12 @@ public abstract class BaseViewManager<T extends View, C extends LayoutShadowNode
 
   private static final View.OnTouchListener NOOP_LISTENER = (v, event) -> false;
 
+  /**
+   * Whether any view was skewed so far. Few apps skew views, but {@link TouchTargetHelper} would
+   * have to look for the matrix of every view around a touch.
+   */
+  static boolean sHasSkewedViews = false;
+
   public BaseViewManager() {
     super(null);
   }
@@ -668,6 +674,7 @@ public abstract class BaseViewManager<T extends View, C extends LayoutShadowNode
       // own getMatrix() does not compose mAnimationMatrix, so without this fallback the React
       // hit-test path would still see the original rectangular bounds.
       view.setTag(R.id.skew_animation_matrix, affine);
+      sHasSkewedViews = true;
       return;
     }
 
