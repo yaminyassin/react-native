@@ -136,7 +136,7 @@ std::shared_ptr<Task> RuntimeScheduler_Modern::scheduleIdleTask(
 bool RuntimeScheduler_Modern::getShouldYield() noexcept {
   markYieldingOpportunity(now_());
 
-  std::shared_lock lock(schedulingMutex_);
+  std::unique_lock lock(schedulingMutex_);
 
   return syncTaskRequests_ > 0 ||
       (!taskQueue_.empty() && taskQueue_.top().get() != currentTask_);
@@ -187,7 +187,6 @@ void RuntimeScheduler_Modern::executeNowOnTheSameThread(
   bool shouldScheduleEventLoop = false;
 
   {
-    // Unique access because we might write to `isEventLoopScheduled_`.
     std::unique_lock lock(schedulingMutex_);
 
     // We only need to schedule the event loop if there any remaining tasks
@@ -299,8 +298,6 @@ void RuntimeScheduler_Modern::runEventLoop(jsi::Runtime& runtime) {
 }
 
 std::shared_ptr<Task> RuntimeScheduler_Modern::selectTask() {
-  // We need a unique lock here because we'll also remove executed tasks from
-  // the top of the queue.
   std::unique_lock lock(schedulingMutex_);
 
   // It's safe to reset the flag here, as its access is also synchronized with
