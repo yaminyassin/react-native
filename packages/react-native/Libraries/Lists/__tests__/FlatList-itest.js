@@ -10,12 +10,12 @@
  */
 
 import '@react-native/fantom/src/setUpDefaultReactNativeEnvironment';
-import type {FlatListProps} from 'react-native';
+import type {FlatListProps, ViewStyle} from 'react-native';
 
 import * as Fantom from '@react-native/fantom';
 import nullthrows from 'nullthrows';
 import * as React from 'react';
-import {createRef} from 'react';
+import {createRef, useEffect} from 'react';
 import {FlatList, Text, View} from 'react-native';
 
 function testPropPropagatedToMountingLayer<TValue>({
@@ -472,6 +472,181 @@ describe('<FlatList>', () => {
         if (typeof innerView === 'object') {
           expect(innerView.children.length).toBeGreaterThan(2);
         }
+      });
+    });
+
+    describe('windowSize', () => {
+      const ROW_COUNT = 100;
+      const ROW_HEIGHT = 100;
+      const SPACE = 20;
+
+      const mountedRows = new Set<number>();
+      let root: Fantom.Root;
+      let timers: Fantom.TimerMock;
+
+      function Row({
+        index,
+        style,
+      }: Readonly<{index: number, style: ViewStyle}>) {
+        useEffect(() => {
+          mountedRows.add(index);
+          return () => {
+            mountedRows.delete(index);
+          };
+        }, [index]);
+        return <View style={style} />;
+      }
+
+      function settle() {
+        let rowsBefore = '';
+        let quietSteps = 0;
+        while (quietSteps < 3) {
+          Fantom.flushAllNativeEvents();
+          timers.advanceTimersByTime(100);
+          const rows = [...mountedRows].join();
+          quietSteps = rows === rowsBefore ? quietSteps + 1 : 0;
+          rowsBefore = rows;
+        }
+      }
+
+      function render(
+        props: Partial<FlatListProps<{key: string}>>,
+        rowStyle: ViewStyle = {height: ROW_HEIGHT},
+      ): {
+        scrollTo: (offset: number) => void,
+      } {
+        const flatListRef = createRef<FlatList<{key: string}>>();
+        Fantom.runTask(() => {
+          root.render(
+            <FlatList
+              {...props}
+              ref={flatListRef}
+              data={Array.from({length: ROW_COUNT}, (_, i) => ({
+                key: String(i),
+              }))}
+              initialNumToRender={2}
+              renderItem={({index}: Readonly<{index: number, ...}>) => (
+                <Row index={index} style={rowStyle} />
+              )}
+              windowSize={3}
+            />,
+          );
+        });
+        settle();
+        let offset = 0;
+        return {
+          // Moves in small steps, so that every row on the way is measured.
+          scrollTo: target => {
+            const scrollView = nullthrows(
+              nullthrows(flatListRef.current).getNativeScrollRef(),
+            );
+            while (offset < target) {
+              offset = Math.min(offset + 400, target);
+              Fantom.scrollTo(scrollView, {
+                x: props.horizontal === true ? offset : 0,
+                y: props.horizontal === true ? 0 : offset,
+                zoomScale: 1,
+              });
+              settle();
+            }
+          },
+        };
+      }
+
+      function range(first: number, last: number): Array<number> {
+        return Array.from({length: last - first + 1}, (_, i) => first + i);
+      }
+
+      function sortedMountedRows(): Array<number> {
+        return [...mountedRows].sort((a, b) => a - b);
+      }
+
+      beforeEach(() => {
+        mountedRows.clear();
+        timers = Fantom.installTimerMock();
+      });
+
+      afterEach(() => {
+        root.destroy();
+        timers.uninstall();
+      });
+
+      for (const [name, props] of [
+        [
+          'the content container has a `gap`',
+          {contentContainerStyle: {gap: SPACE}},
+        ],
+        [
+          'getItemLayout leaves the separators out of the length',
+          {
+            ItemSeparatorComponent: () => <View style={{height: SPACE}} />,
+            getItemLayout: (_: unknown, index: number) => ({
+              index,
+              length: ROW_HEIGHT,
+              offset: (ROW_HEIGHT + SPACE) * index,
+            }),
+          },
+        ],
+      ]) {
+        it(`unmounts the rows outside of the window if ${name}`, () => {
+          root = Fantom.createRoot({viewportWidth: 400, viewportHeight: 480});
+          const {scrollTo} = render(props);
+
+          // Both ends of the screen and of the window are in a space between
+          // two rows.
+          scrollTo(40 * (ROW_HEIGHT + SPACE) + 110);
+
+          expect(sortedMountedRows()).toEqual([
+            ...range(0, 1),
+            ...range(37, 49),
+          ]);
+        });
+      }
+
+      it('unmounts the rows outside of the window of a horizontal list', () => {
+        root = Fantom.createRoot({viewportWidth: 480, viewportHeight: 400});
+        const {scrollTo} = render(
+          {contentContainerStyle: {columnGap: SPACE}, horizontal: true},
+          {width: ROW_HEIGHT},
+        );
+
+        scrollTo(40 * (ROW_HEIGHT + SPACE) + 110);
+
+        expect(sortedMountedRows()).toEqual([...range(0, 1), ...range(37, 49)]);
+      });
+
+      it('unmounts the pages outside of the window on every page', () => {
+        // The height of a page has no exact number, so there are tiny holes
+        // between some of the pages.
+        const pageHeight = Math.fround(2274 / 2.625);
+        root = Fantom.createRoot({
+          devicePixelRatio: 2.625,
+          viewportHeight: pageHeight,
+          viewportWidth: 400,
+        });
+        const {scrollTo} = render({pagingEnabled: true}, {height: pageHeight});
+
+        for (let page = 1; page <= 20; page++) {
+          scrollTo(Math.fround((page * 2274) / 2.625));
+
+          expect(mountedRows.has(page)).toBe(true);
+          expect(mountedRows.size).toBeLessThanOrEqual(7);
+        }
+      });
+
+      it('does not mount all rows while the window ends in the header', () => {
+        root = Fantom.createRoot({viewportWidth: 400, viewportHeight: 500});
+        const {scrollTo} = render({
+          ListHeaderComponent: <View style={{height: 2000}} />,
+          maxToRenderPerBatch: 5,
+        });
+
+        expect(sortedMountedRows()).toEqual(range(0, 4));
+
+        // The window ends at 2250 here.
+        scrollTo(1250);
+
+        expect(sortedMountedRows()).toEqual(range(0, 2));
       });
     });
 

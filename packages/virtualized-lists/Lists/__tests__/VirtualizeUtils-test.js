@@ -10,7 +10,7 @@
 
 'use strict';
 
-import type {CellMetricProps} from '../ListMetricsAggregator';
+import type {WindowProps} from '../VirtualizeUtils';
 
 import ListMetricsAggregator from '../ListMetricsAggregator';
 import {
@@ -120,9 +120,171 @@ describe('elementsThatOverlapOffsets', function () {
       ),
     ).toEqual([undefined, 1] as [undefined, number]);
   });
+
+  describe('when an offset is in the space between two cells', () => {
+    it('finds the second one if the content container has a gap', () => {
+      const cells = Array.from({length: 5}, (_, index) => ({
+        length: 100,
+        offset: 110 * index,
+      }));
+
+      expect(
+        elementsThatOverlapOffsets(
+          [100, 105, 110, 215, 435, 545],
+          keyedProps(cells.length),
+          measuredCells(cells),
+        ),
+      ).toEqual([0, 1, 1, 2, 4]);
+    });
+
+    it('finds the second one if getItemLayout leaves out separators', () => {
+      // A section header, which has no separator after it, and three items
+      const cells = [
+        {length: 40, offset: 0},
+        {length: 100, offset: 40},
+        {length: 100, offset: 150},
+        {length: 100, offset: 260},
+      ];
+
+      expect(
+        elementsThatOverlapOffsets(
+          [40, 140, 145, 150, 255, 365],
+          {
+            ...keyedProps(cells.length),
+            getItemLayout: (_, index) => ({index, ...cells[index]}),
+          },
+          new ListMetricsAggregator(),
+        ),
+      ).toEqual([0, 1, 2, 2, 3]);
+    });
+
+    it('finds a page at every offset where one starts', () => {
+      // Layout events have 32-bit numbers, so the end of a page is often not
+      // exactly the start of the next one.
+      const pages = Array.from({length: 100}, (_, index) => ({
+        length: Math.fround(2274 / 2.625),
+        offset: Math.fround((2274 * index) / 2.625),
+      }));
+      const pageStarts = pages.map(({offset}) => offset);
+
+      const found = elementsThatOverlapOffsets(
+        pageStarts,
+        keyedProps(pages.length),
+        measuredCells(pages),
+      );
+
+      pageStarts.forEach((_, index) => {
+        expect([index - 1, index]).toContain(found[index]);
+      });
+    });
+
+    it('finds nothing if cells have moved since they were measured', () => {
+      const cells = [
+        {length: 100, offset: 0},
+        {length: 100, offset: 110},
+        {length: 100, offset: 820},
+        {length: 100, offset: 930},
+      ];
+
+      expect(
+        elementsThatOverlapOffsets(
+          [105, 215, 600, 820, 925],
+          keyedProps(cells.length),
+          measuredCells(cells),
+        ),
+      ).toEqual([1, undefined, undefined, undefined, 3] as Array<?number>);
+    });
+
+    it('expects a space as large as the smaller one next to it', () => {
+      // Spaces of 10, 190, 220, 190 and 10
+      const moved = [0, 110, 400, 720, 1010, 1120].map(offset => ({
+        length: 100,
+        offset,
+      }));
+      expect(
+        elementsThatOverlapOffsets(
+          [300, 600, 900, 1115],
+          keyedProps(moved.length),
+          measuredCells(moved),
+        ),
+      ).toEqual([undefined, undefined, undefined, 5] as Array<?number>);
+
+      // The second cell became longer, and the third one has not moved yet.
+      const overlapping = [
+        {length: 100, offset: 0},
+        {length: 200, offset: 110},
+        {length: 100, offset: 220},
+        {length: 100, offset: 330},
+        {length: 100, offset: 440},
+      ];
+      expect(
+        elementsThatOverlapOffsets(
+          [325],
+          keyedProps(overlapping.length),
+          measuredCells(overlapping),
+        ),
+      ).toEqual([3]);
+    });
+
+    it('finds nothing in a list with sticky headers after the first cell', () => {
+      const cells = Array.from({length: 5}, (_, index) => ({
+        length: 100,
+        offset: 110 * index,
+      }));
+      const find = (props: Partial<WindowProps>) =>
+        elementsThatOverlapOffsets(
+          [105, 215],
+          {...keyedProps(cells.length), ...props},
+          measuredCells(cells),
+        );
+
+      expect(find({stickyHeaderIndices: [0]})).toEqual([1, 2]);
+      expect(find({stickyHeaderIndices: [0, 3]})).toEqual([]);
+      // These offsets are not measured, so they are right for sticky headers too.
+      const getItemLayout = (_: unknown, index: number) => ({
+        index,
+        ...cells[index],
+      });
+      expect(find({stickyHeaderIndices: [0, 3], getItemLayout})).toEqual([
+        1, 2,
+      ]);
+    });
+
+    it('finds nothing in a list of two cells', () => {
+      const cells = [
+        {length: 100, offset: 50},
+        {length: 100, offset: 160},
+      ];
+
+      expect(
+        elementsThatOverlapOffsets(
+          [155],
+          keyedProps(cells.length),
+          measuredCells(cells),
+        ),
+      ).toEqual([]);
+    });
+
+    it('finds nothing if one of them was never measured', () => {
+      const cells = [
+        {length: 100, offset: 0},
+        {length: 100, offset: 100},
+        null,
+        {length: 100, offset: 300.5},
+      ];
+
+      expect(
+        elementsThatOverlapOffsets(
+          [250, 300.25],
+          keyedProps(cells.length),
+          measuredCells(cells),
+        ),
+      ).toEqual([2]);
+    });
+  });
 });
 
-function fakeProps(length: number): CellMetricProps {
+function fakeProps(length: number): WindowProps {
   return {
     data: new Array<void>(length).fill({} as $FlowFixMe),
     getItem() {
@@ -132,8 +294,33 @@ function fakeProps(length: number): CellMetricProps {
   };
 }
 
+function keyedProps(length: number): WindowProps {
+  return {
+    data: null,
+    getItem: (_, index) => ({key: String(index)}),
+    getItemCount: () => length,
+  };
+}
+
+function measuredCells(
+  cells: ReadonlyArray<?{length: number, offset: number}>,
+): ListMetricsAggregator {
+  const listMetrics = new ListMetricsAggregator();
+  cells.forEach((cell, index) => {
+    if (cell != null) {
+      listMetrics.notifyCellLayout({
+        cellIndex: index,
+        cellKey: String(index),
+        layout: {x: 0, y: cell.offset, width: 100, height: cell.length},
+        orientation: {horizontal: false, rtl: false},
+      });
+    }
+  });
+  return listMetrics;
+}
+
 describe('computeWindowedRenderLimits', function () {
-  const defaultProps: Partial<CellMetricProps> = {
+  const defaultProps: Partial<WindowProps> = {
     getItemCount: () => 10,
     getItem: (_, index) => ({key: `test_${index}`}),
     getItemLayout: (_, index) => {
@@ -290,5 +477,102 @@ describe('computeWindowedRenderLimits', function () {
       scrollMetrics,
     );
     expect(result).toEqual({first: 0, last: 4});
+  });
+
+  it('keeps the window when its edges are in the gap between two cells', function () {
+    const cells = Array.from({length: 100}, (_, index) => ({
+      length: 100,
+      offset: 120 * index,
+    }));
+
+    expect(
+      computeWindowedRenderLimits(
+        keyedProps(cells.length),
+        10,
+        3,
+        {first: 37, last: 49},
+        measuredCells(cells),
+        // All four edges are at 110 after the start of a cell.
+        {...defaultScrollMetrics, offset: 120 * 40 + 110, visibleLength: 480},
+      ),
+    ).toEqual({first: 37, last: 49});
+  });
+
+  it('keeps a window of a single cell that starts in the gap before it', function () {
+    const cells = Array.from({length: 100}, (_, index) => ({
+      length: 100,
+      offset: 120 * index,
+    }));
+
+    expect(
+      computeWindowedRenderLimits(
+        keyedProps(cells.length),
+        10,
+        1,
+        {first: 7, last: 7},
+        measuredCells(cells),
+        {...defaultScrollMetrics, offset: 120 * 7 - 10, visibleLength: 100},
+      ),
+    ).toEqual({first: 7, last: 7});
+  });
+
+  it('renders one batch while the first cell is after the window', function () {
+    const headerLength = 1000;
+    const cells = Array.from({length: 100}, (_, index) => ({
+      length: 100,
+      offset: headerLength + 100 * index,
+    }));
+    const listMetrics = measuredCells(cells);
+    const windowAt = (offset: number, itemCount: number = cells.length) =>
+      computeWindowedRenderLimits(
+        keyedProps(itemCount),
+        10,
+        3,
+        {first: 0, last: Math.min(itemCount, 10) - 1},
+        listMetrics,
+        {...defaultScrollMetrics, offset, visibleLength: 400},
+      );
+
+    expect(windowAt(0)).toEqual({first: 0, last: 9});
+    expect(windowAt(199)).toEqual({first: 0, last: 9});
+    expect(windowAt(0, 4)).toEqual({first: 0, last: 3});
+    // The window ends at 1250 here.
+    expect(windowAt(450)).toEqual({first: 0, last: 2});
+  });
+
+  it('keeps the visible cells when the first cells were measured below a longer header', function () {
+    const cells = Array.from({length: 100}, (_, index) => ({
+      length: 100,
+      offset: (index < 10 ? 9000 : 1000) + 100 * index,
+    }));
+
+    expect(
+      computeWindowedRenderLimits(
+        keyedProps(cells.length),
+        10,
+        3,
+        {first: 45, last: 57},
+        measuredCells(cells),
+        {...defaultScrollMetrics, offset: 6000, visibleLength: 400},
+      ),
+    ).toEqual({first: 45, last: 57});
+  });
+
+  it('accepts a previous window that is beyond the end of the list', function () {
+    const cells = Array.from({length: 5}, (_, index) => ({
+      length: 100,
+      offset: 100 * index,
+    }));
+
+    expect(
+      computeWindowedRenderLimits(
+        keyedProps(cells.length),
+        10,
+        3,
+        {first: 50, last: 60},
+        measuredCells(cells),
+        defaultScrollMetrics,
+      ),
+    ).toEqual({first: 0, last: 4});
   });
 });

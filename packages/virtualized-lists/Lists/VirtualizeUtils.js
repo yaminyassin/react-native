@@ -11,18 +11,74 @@
 'use strict';
 
 import type ListMetricsAggregator from './ListMetricsAggregator';
-import type {CellMetricProps} from './ListMetricsAggregator';
+import type {CellMetricProps, CellMetrics} from './ListMetricsAggregator';
+import type {VirtualizedListProps} from './VirtualizedListProps';
 
 import {ReactNativeFeatureFlags} from 'react-native/react-private-interface';
+
+export type WindowProps = {
+  ...CellMetricProps,
+  stickyHeaderIndices?: VirtualizedListProps['stickyHeaderIndices'],
+  ...
+};
+
+function spaceBetween(cell: CellMetrics, next: CellMetrics): number {
+  return next.offset - (cell.offset + cell.length);
+}
+
+/**
+ * Whether the space before a cell belongs to the layout of the list. If it is larger than the
+ * spaces next to it, cells have moved since the unmounted ones were measured, and other cells may be
+ * there now.
+ */
+function isRegularSpace(
+  index: number,
+  props: WindowProps,
+  listMetrics: ListMetricsAggregator,
+): boolean {
+  if (props.getItemLayout != null) {
+    return true;
+  }
+  // A sticky header is measured at the offset 0 wherever it is. While it is the last measured cell,
+  // the list seems to end above the window, and all visible cells get unmounted. This happens less
+  // often if the list renders all of its cells.
+  if (props.stickyHeaderIndices?.some(ii => ii > 0)) {
+    return false;
+  }
+  const itemCount = props.getItemCount(props.data);
+  const [beforePrevious, previous, cell, next] = [
+    index - 2,
+    index - 1,
+    index,
+    index + 1,
+  ].map(ii =>
+    ii >= 0 && ii < itemCount ? listMetrics.getCellMetrics(ii, props) : null,
+  );
+  if (previous == null || cell == null) {
+    return false;
+  }
+
+  const spacesNextToIt = [];
+  if (beforePrevious != null) {
+    spacesNextToIt.push(spaceBetween(beforePrevious, previous));
+  }
+  if (next != null) {
+    spacesNextToIt.push(spaceBetween(cell, next));
+  }
+  const usualSpaces = spacesNextToIt.filter(space => space >= 0);
+  const usualSpace = usualSpaces.length > 0 ? Math.min(...usualSpaces) : 0;
+  // Cells are rounded to pixels, which changes every space by less than 1.
+  return spaceBetween(previous, cell) <= usualSpace + 1;
+}
 
 /**
  * Used to find the indices of the frames that overlap the given offsets. Useful for finding the
  * items that bound different windows of content, such as the visible area or the buffered overscan
- * area.
+ * area. For an offset in the space between two frames, this is the second one.
  */
 export function elementsThatOverlapOffsets(
   offsets: Array<number>,
-  props: CellMetricProps,
+  props: WindowProps,
   listMetrics: ListMetricsAggregator,
   zoomScale: number = 1,
 ): Array<number> {
@@ -52,6 +108,17 @@ export function elementsThatOverlapOffsets(
         result[offsetIndex] = mid;
         break;
       }
+    }
+
+    // Cells can have a `gap`, `getItemLayout` can leave separators out of the length, and rounding
+    // leaves tiny holes, for example between pages that are as high as the list.
+    if (
+      result[offsetIndex] == null &&
+      left > 0 &&
+      left < itemCount &&
+      isRegularSpace(left, props, listMetrics)
+    ) {
+      result[offsetIndex] = left;
     }
   }
 
@@ -94,7 +161,7 @@ export function newRangeCount(
  * biased in the direction of scroll.
  */
 export function computeWindowedRenderLimits(
-  props: CellMetricProps,
+  props: WindowProps,
   maxToRenderPerBatch: number,
   windowSize: number,
   prev: {
@@ -138,6 +205,18 @@ export function computeWindowedRenderLimits(
     visibleBegin - (1 - leadFactor) * overscanLength,
   );
   const overscanEnd = Math.max(0, visibleEnd + leadFactor * overscanLength);
+
+  // The first cell can be unmounted and still have the offset it had below a longer header.
+  const firstRenderedItem = Math.min(prev.first, itemCount - 1);
+  const firstItemOffset =
+    Math.min(
+      listMetrics.getCellMetricsApprox(0, props).offset,
+      listMetrics.getCellMetricsApprox(firstRenderedItem, props).offset,
+    ) * zoomScale;
+  if (firstItemOffset > overscanEnd) {
+    // Entire list is after our overscan window
+    return {first: 0, last: Math.min(itemCount, maxToRenderPerBatch) - 1};
+  }
 
   const lastItemOffset =
     listMetrics.getCellMetricsApprox(itemCount - 1, props).offset * zoomScale;
