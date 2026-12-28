@@ -26,6 +26,8 @@ import android.view.ViewGroup
 import android.view.ViewStructure
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.core.view.ViewCompat
 import com.facebook.common.logging.FLog
 import com.facebook.react.R
 import com.facebook.react.bridge.ReactNoCrashSoftException
@@ -50,6 +52,7 @@ import com.facebook.react.uimanager.BackgroundStyleApplicator.setFeedbackOverlay
 import com.facebook.react.uimanager.BackgroundStyleApplicator.setFeedbackUnderlay
 import com.facebook.react.uimanager.BackgroundStyleApplicator.updatePaddingBoxClip
 import com.facebook.react.uimanager.BlendModeHelper.needsIsolatedLayer
+import com.facebook.react.uimanager.ContentCaptureNodes
 import com.facebook.react.uimanager.HasElevatedDescendantCache
 import com.facebook.react.uimanager.LengthPercentage
 import com.facebook.react.uimanager.LengthPercentageType
@@ -58,6 +61,7 @@ import com.facebook.react.uimanager.PixelUtil.toDIPFromPixel
 import com.facebook.react.uimanager.PointerEvents
 import com.facebook.react.uimanager.PointerEvents.Companion.canBeTouchTarget
 import com.facebook.react.uimanager.PointerEvents.Companion.canChildrenBeTouchTarget
+import com.facebook.react.uimanager.ReactAccessibilityDelegate
 import com.facebook.react.uimanager.ReactAxOrderHelper
 import com.facebook.react.uimanager.ReactClippingProhibitedView
 import com.facebook.react.uimanager.ReactClippingViewGroup
@@ -291,6 +295,23 @@ public open class ReactViewGroup public constructor(context: Context?) :
     } catch (e: NullPointerException) {
       FLog.e(TAG, "NullPointerException when executing dispatchProvideStructure", e)
     }
+  }
+
+  override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+    if (!ContentCaptureNodes.isTextRequest(this, info) || needsCompleteNode()) {
+      super.onInitializeAccessibilityNodeInfo(info)
+    }
+  }
+
+  /**
+   * Whether even content capture gets the complete node of this view: another delegate can add a
+   * text, and an accessibility order changes which views are focusable when the node is built.
+   */
+  private fun needsCompleteNode(): Boolean {
+    val delegate = ViewCompat.getAccessibilityDelegate(this)
+    return (delegate != null && delegate.javaClass != ReactAccessibilityDelegate::class.java) ||
+        axOrderList != null ||
+        getTag(R.id.accessibility_order_parent) != null
   }
 
   override fun setBackgroundColor(color: Int) {
