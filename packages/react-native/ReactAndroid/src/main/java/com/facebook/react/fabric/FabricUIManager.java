@@ -22,6 +22,8 @@ import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.res.AssetManager;
 import android.graphics.Point;
+import android.os.Handler;
+import android.os.Message;
 import android.os.SystemClock;
 import android.view.View;
 import android.view.accessibility.AccessibilityEvent;
@@ -206,6 +208,10 @@ public class FabricUIManager
   private boolean mMountNotificationScheduled = false;
   private List<Integer> mSurfaceIdsWithPendingMountNotification = new ArrayList<>();
 
+  /** Whether the mount that is running did not wait for the frame that will show it. */
+  @ThreadConfined(UI)
+  private boolean mIsMountingBeforeFrame = false;
+
   @ThreadConfined(UI)
   private final DispatchUIFrameCallback mDispatchUIFrameCallback;
 
@@ -219,6 +225,9 @@ public class FabricUIManager
    */
   private final ConcurrentLinkedQueue<Integer> mPendingReactRevisionMerges =
       new ConcurrentLinkedQueue<>();
+
+  /** Whether the UI thread is already asked to mount before the next frame. */
+  private final AtomicBoolean mIsEarlyMountPending = new AtomicBoolean(false);
 
   /**
    * This is used to keep track of whether or not the FabricUIManager has been destroyed. Once the
@@ -455,6 +464,51 @@ public class FabricUIManager
   @SuppressWarnings("unused")
   public void onRequestEventBeat() {
     mEventDispatcher.dispatchAllEvents();
+  }
+
+  /**
+   * Called on the JavaScript thread before events of a commit, such as {@code onLayout}, are sent.
+   * Everything that was committed has to be mounted first. If it is not, this asks the UI thread to
+   * mount it now, instead of with the next frame.
+   *
+   * @param isFrame whether the events are sent for a frame. If not, they can wait for the next one.
+   * @param onMounted runs on the UI thread after the mount this asked for
+   * @return whether the events can be sent now
+   */
+  @SuppressLint("NotInvokedPrivateMethod") // Called from C++ via JNI
+  @SuppressWarnings("unused")
+  private boolean mountBeforeEvents(boolean isFrame, Runnable onMounted) {
+    if (!mDispatchUIFrameCallback.canMount() || !mPendingReactRevisionMerges.isEmpty()) {
+      return isFrame;
+    }
+
+    if (!mMountItemDispatcher.hasUnmountedItems()) {
+      return true;
+    }
+
+    if (mIsEarlyMountPending.compareAndSet(false, true)) {
+      Message message =
+          Message.obtain(
+              UiThreadUtil.getUiThreadHandler(),
+              new GuardedRunnable(mReactApplicationContext) {
+                @Override
+                public void runGuarded() {
+                  mIsEarlyMountPending.set(false);
+                  // View commands wait for the frame, and so does everything that is mounted with
+                  // them. If an animated `scrollTo` started between two frames, for example, its
+                  // scroll events would come one frame later.
+                  if (mDispatchUIFrameCallback.canMount()
+                      && !mMountItemDispatcher.hasViewCommands()) {
+                    mDispatchUIFrameCallback.mountBeforeFrame();
+                    onMounted.run();
+                  }
+                }
+              });
+      // Like a frame, it does not wait for a layout pass that is already scheduled.
+      message.setAsynchronous(true);
+      message.sendToTarget();
+    }
+    return false;
   }
 
   /**
@@ -1083,6 +1137,22 @@ public class FabricUIManager
     return UiThreadUtil.isOnUiThread();
   }
 
+  @SuppressLint("NotInvokedPrivateMethod") // Called from C++ via JNI
+  @SuppressWarnings("unused")
+  @AnyThread
+  @ThreadConfined(ANY)
+  private boolean isOnJSThread() {
+    return mReactApplicationContext.isOnJSQueueThread();
+  }
+
+  @SuppressLint("NotInvokedPrivateMethod") // Called from C++ via JNI
+  @SuppressWarnings("unused")
+  @AnyThread
+  @ThreadConfined(ANY)
+  private boolean isMountingBeforeFrame() {
+    return UiThreadUtil.isOnUiThread() && mIsMountingBeforeFrame;
+  }
+
   @SuppressWarnings("unused")
   @AnyThread
   @ThreadConfined(ANY)
@@ -1691,25 +1761,30 @@ public class FabricUIManager
 
         // Notify mount when the effects are visible and prevent mount hooks to
         // delay paint.
-        UiThreadUtil.getUiThreadHandler()
-            .postAtFrontOfQueue(
-                () -> {
-                  mMountNotificationScheduled = false;
+        Runnable reportMount =
+            () -> {
+              mMountNotificationScheduled = false;
 
-                  // Create a copy in case mount hooks trigger more mutations
-                  final List<Integer> surfaceIdsToReportMount =
-                      mSurfaceIdsWithPendingMountNotification;
-                  mSurfaceIdsWithPendingMountNotification = new ArrayList<>();
+              // Create a copy in case mount hooks trigger more mutations
+              final List<Integer> surfaceIdsToReportMount = mSurfaceIdsWithPendingMountNotification;
+              mSurfaceIdsWithPendingMountNotification = new ArrayList<>();
 
-                  final @Nullable FabricUIManagerBinding binding = mBinding;
-                  if (binding == null || mDestroyed) {
-                    return;
-                  }
+              final @Nullable FabricUIManagerBinding binding = mBinding;
+              if (binding == null || mDestroyed) {
+                return;
+              }
 
-                  for (int surfaceId : surfaceIdsToReportMount) {
-                    binding.reportMount(surfaceId);
-                  }
-                });
+              for (int surfaceId : surfaceIdsToReportMount) {
+                binding.reportMount(surfaceId);
+              }
+            };
+        Handler handler = UiThreadUtil.getUiThreadHandler();
+        if (mIsMountingBeforeFrame) {
+          // A normal message waits for the layout pass that makes the effects visible.
+          handler.post(reportMount);
+        } else {
+          handler.postAtFrontOfQueue(reportMount);
+        }
       }
     }
 
@@ -1874,6 +1949,33 @@ public class FabricUIManager
       }
 
       mSynchronousEvents.clear();
+    }
+
+    /** Whether frames mount: not while paused, after an exception or when destroyed. */
+    @AnyThread
+    boolean canMount() {
+      return mShouldSchedule && mIsMountingEnabled && !mDestroyed;
+    }
+
+    /** Mounts everything that is waiting, like a frame, but does not advance animations. */
+    @UiThread
+    @ThreadConfined(UI)
+    void mountBeforeFrame() {
+      FabricUIManagerBinding binding = mBinding;
+      if (binding != null) {
+        binding.drainPreallocateViewsQueue();
+      }
+
+      mIsMountingBeforeFrame = true;
+      try {
+        mMountItemDispatcher.tryDispatchMountItems();
+      } catch (Exception ex) {
+        FLog.e(TAG, "Exception thrown when mounting before the frame", ex);
+        mIsMountingEnabled = false;
+        throw ex;
+      } finally {
+        mIsMountingBeforeFrame = false;
+      }
     }
   }
 }

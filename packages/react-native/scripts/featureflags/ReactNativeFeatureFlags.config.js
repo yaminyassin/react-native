@@ -449,6 +449,18 @@ const definitions: FeatureFlagDefinitions = {
       },
       ossReleaseStage: 'none',
     },
+    enableImmediateLayoutEventBeatAndroid: {
+      defaultValue: true,
+      metadata: {
+        dateAdded: '2026-12-26',
+        description:
+          'Send the events of a commit on Android (`onLayout`) as soon as the commit is mounted and JavaScript has nothing else to do, instead of with the next frame.',
+        expectedReleaseValue: true,
+        purpose: 'experimentation',
+      },
+      ossReleaseStage: 'none',
+      skipJSAPI: true,
+    },
     enableImmediateUpdateModeForContentOffsetChanges: {
       defaultValue: false,
       metadata: {

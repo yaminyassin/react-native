@@ -3646,9 +3646,11 @@ class facebook::react::Error {
 
 class facebook::react::EventBeat {
   protected facebook::react::EventBeat::BeatCallback beatCallback_;
+  protected facebook::react::RuntimeScheduler& runtimeScheduler_;
   protected mutable std::atomic<bool> isEventBeatRequested_;
   protected std::function<void()> induceCallback_;
   protected std::shared_ptr<facebook::react::EventBeat::OwnerBox> ownerBox_;
+  protected virtual void runBeatCallback(facebook::jsi::Runtime& runtime) const;
   protected void induce() const;
   public EventBeat(const facebook::react::EventBeat& other) = delete;
   public EventBeat(std::shared_ptr<facebook::react::EventBeat::OwnerBox> ownerBox, facebook::react::RuntimeScheduler& runtimeScheduler);
