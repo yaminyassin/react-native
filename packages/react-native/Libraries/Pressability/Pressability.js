@@ -374,6 +374,7 @@ export default class Pressability {
   _eventHandlers: ?EventHandlers = null;
   _hoverInDelayTimeout: ?ReturnType<typeof setTimeout> = null;
   _hoverOutDelayTimeout: ?ReturnType<typeof setTimeout> = null;
+  _isHoverable: boolean = false;
   _isHovered: boolean = false;
   _longPressDelayTimeout: ?ReturnType<typeof setTimeout> = null;
   _pressDelayTimeout: ?ReturnType<typeof setTimeout> = null;
@@ -419,8 +420,14 @@ export default class Pressability {
    * Returns a set of props to spread into the interactive element.
    */
   getEventHandlers(): EventHandlers {
-    if (this._eventHandlers == null) {
-      this._eventHandlers = this._createEventHandlers();
+    return this._getEventHandlersForConfig(this._config);
+  }
+
+  _getEventHandlersForConfig(config: PressabilityConfig): EventHandlers {
+    const isHoverable = config.onHoverIn != null || config.onHoverOut != null;
+    if (this._eventHandlers == null || (isHoverable && !this._isHoverable)) {
+      this._isHoverable = isHoverable;
+      this._eventHandlers = this._createEventHandlers(config);
     }
     return this._eventHandlers;
   }
@@ -429,7 +436,7 @@ export default class Pressability {
     longPressDeactivationDistance = distance;
   }
 
-  _createEventHandlers(): EventHandlers {
+  _createEventHandlers(config: PressabilityConfig): EventHandlers {
     const focusEventHandlers = {
       onBlur: (event: BlurEvent): void => {
         const {onBlur} = this._config;
@@ -560,13 +567,13 @@ export default class Pressability {
     if (
       ReactNativeFeatureFlags.shouldPressibilityUseW3CPointerEventsForHover()
     ) {
-      // Whether to attach these at all is necessarily decided once: their
+      // These are only attached once there is a callback for hovering: their
       // presence is what makes the host view listen for pointer enter/leave,
       // and they take the place of handlers that the view already has.
       // The callbacks themselves are read from `this._config` at invocation,
       // as every other handler here does, so that `configure` is observed.
       const hoverPointerEvents =
-        this._config.onHoverIn == null && this._config.onHoverOut == null
+        config.onHoverIn == null && config.onHoverOut == null
           ? null
           : {
               onPointerEnter: (event: PointerEvent): void => {
@@ -960,4 +967,15 @@ function convertPointerEventToMouseEvent(input: PointerEvent): MouseEvent {
       timestamp: input.timeStamp,
     },
   };
+}
+
+/**
+ * The event handlers for a render with a config that `configure` only gets when
+ * the render is committed. Not a method, because applications can use the class.
+ */
+export function getEventHandlersForRender(
+  pressability: Pressability,
+  config: PressabilityConfig,
+): EventHandlers {
+  return pressability._getEventHandlersForConfig(config);
 }
