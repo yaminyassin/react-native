@@ -12,7 +12,7 @@ import '@react-native/fantom/src/setUpDefaultReactNativeEnvironment';
 
 import * as Fantom from '@react-native/fantom';
 import * as React from 'react';
-import {Animated, View, useAnimatedValue} from 'react-native';
+import {Animated, TouchableOpacity, View, useAnimatedValue} from 'react-native';
 
 function MyApp() {
   return (
@@ -74,6 +74,42 @@ function MyAnimatedAppWithNativeAnimation() {
   );
 }
 
+function MyTouchableOpacity() {
+  return <TouchableOpacity onPress={() => {}} />;
+}
+
+type Item = Readonly<{
+  id: string,
+  title: string,
+  subtitle: string,
+  price: number,
+  rating: number,
+  reviews: number,
+  currency: string,
+  category: string,
+  inStock: boolean,
+  isNew: boolean,
+  discount: ?number,
+  badge: ?string,
+}>;
+
+function createItems(numberOfItems: number): ReadonlyArray<Item> {
+  return Array.from({length: numberOfItems}, (_, i) => ({
+    id: String(i),
+    title: `Item ${i}`,
+    subtitle: 'Subtitle',
+    price: i,
+    rating: 4.5,
+    reviews: i,
+    currency: 'EUR',
+    category: 'Category',
+    inStock: true,
+    isNew: false,
+    discount: null,
+    badge: undefined,
+  }));
+}
+
 const ARGS = [1, 10, 100];
 
 let root = Fantom.createRoot();
@@ -99,6 +135,26 @@ function getOptions(
     },
     beforeEach: () => {
       Fantom.runTask(() => root.render(<></>));
+    },
+  };
+}
+
+function getListOptions(numberOfItems: number): Fantom.BenchmarkTestOptions {
+  let items: ReadonlyArray<Item>;
+  return {
+    beforeAll: () => {
+      items = createItems(numberOfItems);
+    },
+    beforeEach: () => {
+      Fantom.runTask(() => root.render(<></>));
+      element = (
+        <Animated.FlatList
+          data={items}
+          initialNumToRender={1}
+          keyExtractor={item => item.id}
+          renderItem={() => <View />}
+        />
+      );
     },
   };
 }
@@ -130,4 +186,16 @@ Fantom.unstable_benchmark
       `render ${n} animated views (with a single animation set up - native driven)`,
     renderElement,
     n => getOptions(n, MyAnimatedAppWithNativeAnimation),
+  )
+  .test.each(
+    ARGS,
+    n => `render ${n} touchables with animated opacity`,
+    renderElement,
+    n => getOptions(n, MyTouchableOpacity),
+  )
+  .test.each(
+    [10, 1000],
+    n => `render an animated list with ${n} items`,
+    renderElement,
+    getListOptions,
   );

@@ -116,12 +116,16 @@ export function createCompositeKeyForProps(
   for (let ii = 0, length = keys.length; ii < length; ii++) {
     const key = keys[ii];
     const value = props[key];
+    if (typeof value !== 'object' || value === null) {
+      continue;
+    }
 
     if (allowlist == null || hasOwn(allowlist, key)) {
       let compositeKeyComponent;
       if (key === 'style') {
-        // $FlowFixMe[incompatible-type] - `flattenStyle` returns an object.
-        const flatStyle: ?{[key: string]: unknown} = flattenStyle(value);
+        const flatStyle: ?Readonly<{[key: string]: unknown}> =
+          // $FlowFixMe[incompatible-type] - `flattenStyle` returns an object.
+          flattenStyle(value);
         if (flatStyle != null) {
           compositeKeyComponent = createCompositeKeyForObject(
             flatStyle,
@@ -165,6 +169,9 @@ function createCompositeKeyForArray(
 
   for (let ii = 0, length = array.length; ii < length; ii++) {
     const value = array[ii];
+    if (typeof value !== 'object' || value === null) {
+      continue;
+    }
 
     let compositeKeyComponent;
     if (value instanceof AnimatedNode) {
@@ -211,6 +218,9 @@ function createCompositeKeyForObject(
 
     if (allowlist == null || hasOwn(allowlist, key)) {
       const value = object[key];
+      if (typeof value !== 'object' || value === null) {
+        continue;
+      }
 
       let compositeKeyComponent;
       if (value instanceof AnimatedNode) {

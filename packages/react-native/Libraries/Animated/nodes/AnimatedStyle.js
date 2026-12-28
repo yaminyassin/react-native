@@ -173,6 +173,9 @@ export default class AnimatedStyle extends AnimatedWithChildren {
     for (let ii = 0, length = keys.length; ii < length; ii++) {
       const key = keys[ii];
       const maybeNode = this._style[key];
+      if (typeof maybeNode !== 'object' || maybeNode === null) {
+        continue;
+      }
 
       if (key === 'transform' && maybeNode instanceof AnimatedTransform) {
         style[key] = maybeNode.__getValueWithStaticTransforms(

@@ -64,6 +64,72 @@ describe('native view connections', () => {
   });
 });
 
+describe('AnimatedProps#__getValueWithStaticProps', () => {
+  test('replaces nodes and keeps the static values of the supplied props', () => {
+    const value = new Animated.Value(0.5);
+    const list = [1, null, {value}];
+    const event = Animated.event([], {useNativeDriver: true});
+    const animatedProps = new AnimatedProps(
+      {
+        testID: 'before',
+        onPress: null,
+        value,
+        list,
+        onScroll: event,
+        style: {width: 1, color: null, opacity: value},
+      },
+      jest.fn(),
+    );
+
+    const onPress = () => {};
+    const {onScroll, ...rest} = animatedProps.__getValueWithStaticProps({
+      testID: 'after',
+      onPress,
+      value,
+      list,
+      onScroll: event,
+      style: [{width: 2, color: 'red'}, {opacity: value}],
+    });
+    expect(typeof onScroll).toBe('function');
+    expect(rest).toEqual({
+      testID: 'after',
+      onPress,
+      value: 0.5,
+      list: [1, null, {value: 0.5}],
+      style: {width: 2, color: 'red', opacity: 0.5},
+    });
+  });
+
+  test('flattens `style` if there was none before', () => {
+    const animatedProps = new AnimatedProps({}, jest.fn());
+    expect(
+      animatedProps.__getValueWithStaticProps({
+        style: [{width: 1}, {width: 2}],
+      }),
+    ).toEqual({style: {width: 2}});
+  });
+});
+
+describe('AnimatedProps#__getNativeAnimatedEventTuples', () => {
+  test('returns only events with the native driver', () => {
+    const onScroll = Animated.event([], {useNativeDriver: true});
+    const animatedProps = new AnimatedProps(
+      {
+        testID: 'foo',
+        onPress: () => {},
+        onLayout: null,
+        onTouchMove: Animated.event([], {useNativeDriver: false}),
+        onScroll,
+      },
+      jest.fn(),
+    );
+    const tuples = animatedProps.__getNativeAnimatedEventTuples();
+    expect(tuples.length).toBe(1);
+    expect(tuples[0][0]).toBe('onScroll');
+    expect(tuples[0][1]).toBe(onScroll);
+  });
+});
+
 describe('AnimatedProps#__getValue', () => {
   function getValue(inputProps: {[key: string]: unknown}) {
     const animatedProps = new AnimatedProps(inputProps, jest.fn());
