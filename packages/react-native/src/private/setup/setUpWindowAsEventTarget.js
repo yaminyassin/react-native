@@ -10,7 +10,6 @@
 
 import EventTarget from '../webapis/dom/events/EventTarget';
 import {
-  EVENT_TARGET_GET_DECLARATIVE_LISTENER_KEY,
   EVENT_TARGET_GET_THE_PARENT_KEY,
   INTERNAL_DISPATCH_METHOD_KEY,
 } from '../webapis/dom/events/internals/EventTargetInternals';
@@ -48,7 +47,6 @@ function installWindowEventTarget(): void {
     'addEventListener',
     'removeEventListener',
     'dispatchEvent',
-    EVENT_TARGET_GET_DECLARATIVE_LISTENER_KEY,
     EVENT_TARGET_GET_THE_PARENT_KEY,
     INTERNAL_DISPATCH_METHOD_KEY,
   ]) {
