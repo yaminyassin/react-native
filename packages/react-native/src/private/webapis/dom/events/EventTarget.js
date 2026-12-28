@@ -18,6 +18,7 @@ import type {EventPhase} from './Event';
 
 import {setPlatformObject} from '../../webidl/PlatformObjects';
 import setWebInterfaceToStringTag from '../../webidl/setWebInterfaceToStringTag';
+import {addAbortAlgorithm} from '../abort-api/internals/AbortSignalInternals';
 import Event from './Event';
 import {
   getStopImmediatePropagationFlag,
@@ -144,18 +145,12 @@ export default class EventTarget {
     const nonNullListeners = listeners;
 
     if (signal != null) {
-      signal.addEventListener(
-        'abort',
-        () => {
-          listener.removed = true;
-          if (nonNullListeners.get(callback) === listener) {
-            nonNullListeners.delete(callback);
-          }
-        },
-        {
-          once: true,
-        },
-      );
+      addAbortAlgorithm(signal, () => {
+        listener.removed = true;
+        if (nonNullListeners.get(callback) === listener) {
+          nonNullListeners.delete(callback);
+        }
+      });
     }
   }
 

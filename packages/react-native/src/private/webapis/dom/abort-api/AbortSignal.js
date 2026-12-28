@@ -40,9 +40,12 @@ import {
 import EventTarget from '../events/EventTarget';
 import {dispatchTrustedEvent} from '../events/internals/EventTargetInternals';
 import {AbortController} from './AbortController';
+import {runAbortAlgorithms} from './internals/AbortSignalInternals';
 
 const ABORTED_KEY = Symbol('aborted');
 const REASON_KEY = Symbol('reason');
+const SOURCE_SIGNALS_KEY = Symbol('sourceSignals');
+const DEPENDENT_SIGNALS_KEY = Symbol('dependentSignals');
 
 /**
  * The signal class.
@@ -113,26 +116,25 @@ class AbortSignal extends EventTarget {
       }
     }
 
-    // Third pass: none of the signals is aborted, so subscribe to all of them
-    // and abort the resulting signal when any of them aborts.
-    const controller = new AbortController();
-    const listeners = [];
-    const cleanup = () => listeners.forEach(unsubscribe => unsubscribe());
-
-    for (let i = 0; i < signals.length; i++) {
-      const signal = signals[i];
-      const onAbort = () => {
-        controller.abort(signal.reason);
-        cleanup();
-      };
-      signal.addEventListener('abort', onAbort);
-      listeners.push(() => signal.removeEventListener('abort', onAbort));
+    // Third pass: none of the signals is aborted, so abort the resulting signal
+    // together with any of them.
+    const dependentSignal = createAbortSignal();
+    const sourceSignals = new Set(
+      signals.flatMap(signal => signal[SOURCE_SIGNALS_KEY] ?? [signal]),
+    );
+    dependentSignal[SOURCE_SIGNALS_KEY] = [...sourceSignals];
+    for (const signal of sourceSignals) {
+      signal[DEPENDENT_SIGNALS_KEY].add(dependentSignal);
     }
-    return controller.signal;
+    return dependentSignal;
   }
 
   [ABORTED_KEY]: boolean = false;
   [REASON_KEY]: unknown;
+  // The signals that `AbortSignal.any()` made this one of, and the ones that it
+  // made of this one.
+  [SOURCE_SIGNALS_KEY]: ?ReadonlyArray<AbortSignal>;
+  [DEPENDENT_SIGNALS_KEY]: Set<AbortSignal> = new Set();
 
   /**
    * Returns `true` if this `AbortSignal`'s `AbortController` has signaled to abort, and `false` otherwise.
@@ -181,7 +183,8 @@ export function createAbortSignal(): AbortSignal {
 }
 
 /**
- * Abort a given signal.
+ * Abort a given signal, and the signals that depend on it.
+ * @see https://dom.spec.whatwg.org/#abortsignal-signal-abort
  */
 export function abortSignal(
   signal: AbortSignal,
@@ -193,9 +196,19 @@ export function abortSignal(
   if (signal[ABORTED_KEY] !== false) {
     return;
   }
-  signal[ABORTED_KEY] = true;
-  signal[REASON_KEY] = reason;
-  dispatchTrustedEvent(signal, new Event('abort'));
+  // All of them are aborted before a listener hears of one.
+  const signals = [signal, ...signal[DEPENDENT_SIGNALS_KEY]];
+  for (const abortedSignal of signals) {
+    abortedSignal[ABORTED_KEY] = true;
+    abortedSignal[REASON_KEY] = reason;
+    abortedSignal[SOURCE_SIGNALS_KEY]?.forEach(sourceSignal => {
+      sourceSignal[DEPENDENT_SIGNALS_KEY].delete(abortedSignal);
+    });
+  }
+  for (const abortedSignal of signals) {
+    runAbortAlgorithms(abortedSignal);
+    dispatchTrustedEvent(abortedSignal, new Event('abort'));
+  }
 }
 
 // Properties should be enumerable.

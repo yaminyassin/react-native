@@ -933,6 +933,28 @@ describe('EventTarget', () => {
 
         expect(listener).toHaveBeenCalledTimes(1);
       });
+
+      it('should remove the listener before listeners of the signal are called', () => {
+        const [node] = createEventTargetHierarchyWithDepth(1);
+
+        resetListenerCallOrder();
+
+        const listener = createListener();
+
+        const abortController = new AbortController();
+        const {signal} = abortController;
+        signal.addEventListener('abort', event => {
+          event.stopImmediatePropagation();
+          node.dispatchEvent(new Event('custom'));
+        });
+        node.addEventListener('custom', listener, {signal});
+
+        abortController.abort();
+
+        node.dispatchEvent(new Event('custom'));
+
+        expect(listener).not.toHaveBeenCalled();
+      });
     });
 
     describe('dispatching an event while the same event is being dispatched', () => {
