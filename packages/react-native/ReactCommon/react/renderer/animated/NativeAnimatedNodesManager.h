@@ -27,6 +27,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -223,6 +224,11 @@ class NativeAnimatedNodesManager : public std::enable_shared_from_this<NativeAni
 
   bool isAnimationUpdateNeeded() const noexcept;
 
+  // Called at the end of each update. Returns whether to commit the values that
+  // events changed to the shadow tree now. While events keep coming, it does so
+  // only from time to time.
+  bool shouldCommitEventValues(double timestampMs, bool containsChange) noexcept;
+
   void stopAnimationsForNode(Tag nodeTag);
 
   std::shared_ptr<EventEmitterListener> ensureEventEmitterListener() noexcept;
@@ -262,9 +268,17 @@ class NativeAnimatedNodesManager : public std::enable_shared_from_this<NativeAni
    * Tracks whether a event-driven animation is currently in progress.
    * This is set to true when an event handler triggers an animation,
    * and reset to false when UI tick results in no changes to UI from
-   * animations.
+   * animations and `shouldCommitEventValues` lets it commit the values.
    */
   bool isEventAnimationInProgress_{false};
+
+  // The values that events changed since they were last committed.
+  std::set<int> uncommittedEventValueTags_{};
+
+  // The time of the first frame without a change after the last event.
+  std::optional<double> eventPauseStartTimeMs_{};
+
+  std::optional<double> lastEventCommitTimeMs_{};
 
   // React context required to commit props onto Component View
   const DirectManipulationCallback directManipulationCallback_;

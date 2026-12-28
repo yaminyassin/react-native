@@ -34,6 +34,8 @@
 #include <react/renderer/animated/nodes/TransformAnimatedNode.h>
 #include <react/renderer/animated/nodes/ValueAnimatedNode.h>
 #include <react/renderer/core/EventEmitter.h>
+#include <cmath>
+#include <utility>
 
 namespace facebook::react {
 
@@ -45,6 +47,15 @@ void g_setNativeAnimatedNowTimestampFunction(TimePointFunction nowFunction) {
 }
 
 namespace {
+
+// While events keep coming, the values that they change are committed to the
+// shadow tree at most this often.
+constexpr double kEventCommitIntervalMs = 100;
+
+// Events have paused when frames for this long came without one. That is one
+// frame at 60 Hz, but not at 120 Hz, where events can come in every second
+// frame.
+constexpr double kEventPauseMs = 15;
 
 struct NodesQueueItem {
   AnimatedNode* node;
@@ -506,10 +517,15 @@ void NativeAnimatedNodesManager::handleAnimatedEvent(
   }
 
   bool foundAtLeastOneDriver = false;
+  bool hasChangedValue = false;
 
   const auto key = EventAnimationDriverKey{
       .viewTag = viewTag,
       .eventName = EventEmitter::normalizeEventType(eventName)};
+  // `Pressable` measures its view when a touch begins. So commit the values
+  // before JavaScript gets the touch.
+  const bool mustCommitForTouch =
+      key.eventName == "topTouchStart" && !uncommittedEventValueTags_.empty();
   if (auto driversIter = eventDrivers_.find(key);
       driversIter != eventDrivers_.end()) {
     auto& drivers = driversIter->second;
@@ -526,12 +542,21 @@ void NativeAnimatedNodesManager::handleAnimatedEvent(
         stopAnimationsForNode(node->tag());
         if (node->setRawValue(value.value())) {
           updatedNodeTags_.insert(node->tag());
+          uncommittedEventValueTags_.insert(node->tag());
+          hasChangedValue = true;
         }
       }
     }
   }
 
-  if (foundAtLeastOneDriver) {
+  if (foundAtLeastOneDriver || mustCommitForTouch) {
+    if (!hasChangedValue && !uncommittedEventValueTags_.empty()) {
+      // Scroll views on iOS repeat their last event when they have stopped,
+      // before they tell JavaScript. So do not wait with the commit.
+      lastEventCommitTimeMs_.reset();
+    }
+    // Only a frame can begin a pause, not the push of this event.
+    eventPauseStartTimeMs_.reset();
     // Process event-driven animation updates synchronously, matching the
     // behavior of the Java NativeAnimatedNodesManager which calls
     // updateNodes() for every event. Without this, only the first event
@@ -568,6 +593,7 @@ void NativeAnimatedNodesManager::handleAnimatedEvent(
     } else {
       onRender();
     }
+    eventPauseStartTimeMs_.reset();
   }
 }
 
@@ -667,6 +693,38 @@ void NativeAnimatedNodesManager::stopRenderCallbackIfNeeded(
       animationBackend->stop(callbackId);
     }
   }
+}
+
+bool NativeAnimatedNodesManager::shouldCommitEventValues(
+    double timestampMs,
+    bool containsChange) noexcept {
+  // Once events have paused, the commit does not wait for another animation
+  // that starts then.
+  if (containsChange && !eventPauseStartTimeMs_) {
+    return false;
+  }
+  if (!isEventAnimationInProgress_) {
+    return true;
+  }
+  if (!eventPauseStartTimeMs_) {
+    eventPauseStartTimeMs_ = timestampMs;
+  }
+  // Events and frames can have different clocks. Then this distance is large,
+  // and the values are committed.
+  const auto pauseMs = std::abs(timestampMs - *eventPauseStartTimeMs_);
+  // View culling looks for the views in the shadow tree and unmounts those that
+  // are too far behind, so there the values can't wait.
+  if (!ReactNativeFeatureFlags::enableViewCulling() &&
+      pauseMs < kEventPauseMs && lastEventCommitTimeMs_) {
+    const auto sinceCommitMs = std::abs(timestampMs - *lastEventCommitTimeMs_);
+    // Tests can stop the clock. Then there is no limit.
+    if (sinceCommitMs > 0 && sinceCommitMs < kEventCommitIntervalMs) {
+      return false;
+    }
+  }
+  lastEventCommitTimeMs_ = timestampMs;
+  eventPauseStartTimeMs_.reset();
+  return true;
 }
 
 bool NativeAnimatedNodesManager::isAnimationUpdateNeeded() const noexcept {
@@ -1125,13 +1183,18 @@ AnimationMutations NativeAnimatedNodesManager::pullAnimationMutations(
     mutations =
         onAnimationFrameForBackend(propsBuilder, timestamp, stepAnimations);
 
-    if (mutations.batch.empty()) {
-      // The last animation tick didn't result in any changes to the UI.
-      // It is safe to assume any event animation that was in progress has
-      // completed.
+    if (shouldCommitEventValues(timestamp.count(), !mutations.batch.empty())) {
+      // The last animation tick didn't result in any changes to the UI. Any
+      // event animation that was in progress has completed, or it is time to
+      // commit its values.
 
-      // Step 1: gather all animations driven by events.
-      std::set<int> finishedAnimationValueNodes;
+      // Step 1: gather all animations driven by events. A value that changed
+      // can have lost its driver since.
+      auto finishedAnimationValueNodes =
+          std::exchange(uncommittedEventValueTags_, {});
+      updatedNodeTags_.insert(
+          finishedAnimationValueNodes.begin(),
+          finishedAnimationValueNodes.end());
       for (auto& [key, drivers] : eventDrivers_) {
         for (auto& driver : drivers) {
           finishedAnimationValueNodes.insert(driver->getAnimatedNodeTag());
@@ -1220,13 +1283,18 @@ void NativeAnimatedNodesManager::onRender() {
     auto timestamp = static_cast<double>(microseconds) / 1000.0;
     auto containsChange = onAnimationFrame(timestamp);
 
-    if (!containsChange) {
-      // The last animation tick didn't result in any changes to the UI.
-      // It is safe to assume any event animation that was in progress has
-      // completed.
+    if (shouldCommitEventValues(timestamp, containsChange)) {
+      // The last animation tick didn't result in any changes to the UI. Any
+      // event animation that was in progress has completed, or it is time to
+      // commit its values.
 
-      // Step 1: gather all animations driven by events.
-      std::set<int> finishedAnimationValueNodes;
+      // Step 1: gather all animations driven by events. A value that changed
+      // can have lost its driver since.
+      auto finishedAnimationValueNodes =
+          std::exchange(uncommittedEventValueTags_, {});
+      updatedNodeTags_.insert(
+          finishedAnimationValueNodes.begin(),
+          finishedAnimationValueNodes.end());
       for (auto& [key, drivers] : eventDrivers_) {
         for (auto& driver : drivers) {
           finishedAnimationValueNodes.insert(driver->getAnimatedNodeTag());
