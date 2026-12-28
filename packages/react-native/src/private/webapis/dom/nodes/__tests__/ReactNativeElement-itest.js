@@ -456,6 +456,8 @@ describe('ReactNativeElement', () => {
         // Node/self
         expect(parentNode.compareDocumentPosition(parentNode)).toBe(0);
         expect(parentNode.contains(parentNode)).toBe(true);
+        // Nothing, like the `relatedTarget` of an event that left the app
+        expect(parentNode.contains(null)).toBe(false);
         // Parent/child
         expect(parentNode.compareDocumentPosition(childNodeA)).toBe(
           Node.DOCUMENT_POSITION_CONTAINED_BY |
