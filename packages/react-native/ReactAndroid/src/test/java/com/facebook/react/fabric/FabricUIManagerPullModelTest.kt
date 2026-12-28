@@ -9,8 +9,10 @@
 
 package com.facebook.react.fabric
 
+import android.app.Activity
 import android.os.Looper
 import com.facebook.react.ReactRootView
+import com.facebook.react.bridge.LifecycleEventListener
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactTestHelper
 import com.facebook.react.bridge.UIManager
@@ -66,6 +68,7 @@ import org.robolectric.util.ReflectionHelpers
 )
 class FabricUIManagerPullModelTest {
 
+  private val activity: Activity = mock()
   private lateinit var reactContext: ReactApplicationContext
   private lateinit var underTest: FabricUIManager
   private lateinit var binding: FabricUIManagerBinding
@@ -83,6 +86,8 @@ class FabricUIManagerPullModelTest {
             ViewManagerRegistry(emptyList()),
             FakeBatchEventDispatchedListener(),
         )
+    // It needs the queues of a React instance to resume.
+    reactContext.removeLifecycleEventListener(underTest.eventDispatcher as LifecycleEventListener)
     binding = FabricUIManagerBinding()
     shadowBinding = Shadow.extract(binding)
     underTest.setBinding(binding)
@@ -367,6 +372,47 @@ class FabricUIManagerPullModelTest {
       frameCallback.doFrame(System.nanoTime())
 
       assertThat(log).containsExactly("preallocate", "0->1")
+    }
+  }
+
+  @Test
+  fun commitsWhilePaused_arePulledOnceWithoutAFrame() {
+    val log = mutableListOf<String>()
+    val surface = PulledSurface(surfaceId = 11, log)
+    shadowBinding.onPull = { surface.pull() }
+
+    withFrameCallback { frameCallback ->
+      reactContext.onHostResume(activity)
+      reactContext.onHostPause()
+      surface.commit()
+      surface.commit()
+      shadowOf(Looper.getMainLooper()).idle()
+
+      assertThat(log).containsExactly("0->2")
+      assertThat(isFrameScheduled(frameCallback)).isFalse()
+    }
+  }
+
+  @Test
+  fun pullWaitingForRootAttach_isMountedAfterAnAttachWhilePaused() {
+    val surfaceId = 12
+    val themedReactContext = ThemedReactContext(reactContext, reactContext, "TestModule", surfaceId)
+    mountingManager.startSurface(surfaceId, themedReactContext, null)
+    val log = mutableListOf<String>()
+    val surface = PulledSurface(surfaceId, log)
+    shadowBinding.onPull = { surface.pull() }
+
+    withFrameCallback {
+      reactContext.onHostResume(activity)
+      reactContext.onHostPause()
+      surface.commit()
+      shadowOf(Looper.getMainLooper()).idle()
+      assertThat(log).isEmpty()
+
+      mountingManager.attachRootView(surfaceId, ReactRootView(reactContext), themedReactContext)
+      shadowOf(Looper.getMainLooper()).idle()
+
+      assertThat(log).containsExactly("0->1")
     }
   }
 
