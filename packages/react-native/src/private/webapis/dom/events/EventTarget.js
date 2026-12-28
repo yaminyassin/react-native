@@ -179,9 +179,11 @@ export default class EventTarget {
     const processedType = String(type);
 
     const capture =
-      typeof optionsOrUseCapture === 'boolean'
-        ? optionsOrUseCapture
-        : Boolean(optionsOrUseCapture.capture);
+      optionsOrUseCapture != null &&
+      (typeof optionsOrUseCapture === 'object' ||
+        typeof optionsOrUseCapture === 'function')
+        ? Boolean(optionsOrUseCapture.capture)
+        : Boolean(optionsOrUseCapture);
 
     const listenersByType = getListenersForPhase(this, capture);
     const listeners = listenersByType?.get(processedType);
