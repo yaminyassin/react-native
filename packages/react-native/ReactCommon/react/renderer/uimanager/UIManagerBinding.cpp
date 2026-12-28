@@ -87,7 +87,9 @@ void UIManagerBinding::dispatchEvent(
     HighResTimeStamp eventTimestamp) const {
   TraceSection s("UIManagerBinding::dispatchEvent", "type", type);
 
-  if (eventPayload.getType() == EventPayloadType::PointerEvent) {
+  // The shared pointer events backend has processed its events already.
+  if (eventPayload.getType() == EventPayloadType::PointerEvent &&
+      uiManager_->getPointerEventsBackend() == nullptr) {
     auto pointerEvent = static_cast<const PointerEvent&>(eventPayload);
     auto dispatchCallback = [this, &runtime, eventTimestamp](
                                 const ShadowNode& targetNode,

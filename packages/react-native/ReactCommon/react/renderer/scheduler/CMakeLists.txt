@@ -29,6 +29,7 @@ target_link_libraries(react_renderer_scheduler
         react_renderer_graphics
         react_renderer_mounting
         react_renderer_observers_events
+        react_renderer_pointerevents
         react_renderer_runtimescheduler
         react_renderer_uimanager
         react_renderer_viewtransition

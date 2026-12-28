@@ -98,6 +98,7 @@ class ConcreteViewShadowNode : public ConcreteShadowNode<
   void initialize() noexcept
   {
     auto &props = BaseShadowNode::getConcreteProps();
+    BaseShadowNode::getFamily().addEventListeners(props.events.bits.to_ullong());
 
     if (props.yogaStyle.display() == yoga::Display::None) {
       BaseShadowNode::traits_.set(ShadowNodeTraits::Trait::Hidden);

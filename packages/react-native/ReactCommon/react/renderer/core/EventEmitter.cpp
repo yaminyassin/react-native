@@ -243,6 +243,11 @@ void EventEmitter::setShadowNodeFamily(
   shadowNodeFamily_ = std::move(shadowNodeFamily);
 }
 
+std::shared_ptr<const ShadowNodeFamily> EventEmitter::getShadowNodeFamily()
+    const {
+  return shadowNodeFamily_.lock();
+}
+
 Tag EventEmitter::getTag() const {
   if (auto family = shadowNodeFamily_.lock()) {
     return family->getTag();

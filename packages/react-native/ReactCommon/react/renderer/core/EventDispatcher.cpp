@@ -25,7 +25,7 @@ EventDispatcher::EventDispatcher(
 
 void EventDispatcher::dispatchEvent(RawEvent&& rawEvent) const {
   // Allows the event listener to interrupt default event dispatch
-  if (eventListeners_.willDispatchEvent(rawEvent)) {
+  if (notifyListeners(rawEvent)) {
     return;
   }
 
@@ -34,6 +34,14 @@ void EventDispatcher::dispatchEvent(RawEvent&& rawEvent) const {
     rawEvent.loggingTag = eventLogger->onEventStart(
         rawEvent.type, rawEvent.eventTarget, rawEvent.eventStartTimeStamp);
   }
+  enqueueEvent(std::move(rawEvent));
+}
+
+bool EventDispatcher::notifyListeners(const RawEvent& rawEvent) const {
+  return eventListeners_.willDispatchEvent(rawEvent);
+}
+
+void EventDispatcher::enqueueEvent(RawEvent&& rawEvent) const {
   eventQueue_.enqueueEvent(std::move(rawEvent));
 }
 

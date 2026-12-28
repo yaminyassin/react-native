@@ -46,6 +46,7 @@ TODO: Explain the different components of React Native at a high level.
     - Host / Instance / Bridgeless
     - UI / Fabric
       - Events
+        - [Pointer Events Backend](../packages/react-native/ReactCommon/react/renderer/pointerevents/__docs__/PointerEventsBackend.md)
       - Shadow Tree Lifecycle
         - [Runtime Shadow Node Reference Update](../packages/react-native/ReactCommon/react/renderer/core/__docs__/RSNRU.md)
         - [passChildrenWhenCloningPersistedNodes](../packages/react-native/ReactCommon/react/renderer/core/__docs__/passChildrenWhenCloning.md)

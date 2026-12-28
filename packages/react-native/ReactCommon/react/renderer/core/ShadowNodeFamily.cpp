@@ -43,6 +43,20 @@ void ShadowNodeFamily::setParent(const ShadowNodeFamily::Shared& parent) {
   hasParent_ = true;
 }
 
+ShadowNodeFamily::Shared ShadowNodeFamily::getParent() const {
+  return parent_.lock();
+}
+
+void ShadowNodeFamily::addEventListeners(uint64_t events) const {
+  if ((events & ~eventListeners_) != 0) {
+    eventListeners_ |= events;
+  }
+}
+
+uint64_t ShadowNodeFamily::getEventListeners() const {
+  return eventListeners_;
+}
+
 ComponentHandle ShadowNodeFamily::getComponentHandle() const {
   return componentHandle_;
 }
