@@ -7,8 +7,12 @@
 
 #import "RCTTextLayoutManager.h"
 
+#import <CoreText/CoreText.h>
+
+#import <algorithm>
 #import <array>
 #import <cmath>
+#import <vector>
 
 #import "RCTAttributedTextUtils.h"
 
@@ -16,6 +20,7 @@
 #import <React/RCTUtils.h>
 #import <react/featureflags/ReactNativeFeatureFlags.h>
 #import <react/renderer/textlayoutmanager/TextMeasurementRounding.h>
+#import <react/utils/FloatComparison.h>
 #import <react/utils/ManagedObjectWrapper.h>
 #import <react/utils/SimpleThreadSafeCache.h>
 
@@ -153,6 +158,158 @@ static BOOL RCTAttributedStringHasAttributeThroughoutRange(
   return NSEqualRanges(effectiveRange, range) && (current == value || [current isEqual:value]);
 }
 
+// Few texts have a smaller average width of a character. An "n" tells condensed fonts from others.
+static CGFloat RCTSmallAverageWidth(UIFont *font)
+{
+  if (font == nil) {
+    return 0;
+  }
+  UniChar character = 'n';
+  CGGlyph glyph = 0;
+  CTFontGetGlyphsForCharacters((__bridge CTFontRef)font, &character, &glyph, 1);
+  return 0.7 * CTFontGetAdvancesForGlyphs((__bridge CTFontRef)font, kCTFontOrientationDefault, &glyph, nil, 1);
+}
+
+// All characters except tabs, newlines, and the letters, digits and punctuation of left-to-right scripts that `font`
+// has. In hidden text they can reorder a line, end it early, stand for an inline view, be an emoji, or be drawn with
+// another font, which could be taller.
+static NSCharacterSet *RCTSpecialCharacterSet(UIFont *font)
+{
+  NSMutableCharacterSet *characterSet = [NSMutableCharacterSet characterSetWithRange:NSMakeRange(0x20, 0x5F)];
+  [characterSet addCharactersInRange:NSMakeRange(0xA0, 0x4F0)]; // Latin, Greek, Cyrillic, Armenian
+  [characterSet addCharactersInRange:NSMakeRange(0x1E00, 0x20B)]; // more Latin and Greek, spaces
+  [characterSet addCharactersInRange:NSMakeRange(0x2010, 0x18)]; // dashes, quotes, bullet, ellipsis
+  [characterSet addCharactersInRange:NSMakeRange(0x202F, 0x31)]; // more punctuation
+  [characterSet addCharactersInRange:NSMakeRange(0x20A0, 0x30)]; // currencies
+  [characterSet formIntersectionWithCharacterSet:CFBridgingRelease(CTFontCopyCharacterSet((__bridge CTFontRef)font))];
+  [characterSet addCharactersInString:@"\t\n"];
+  return characterSet.invertedSet;
+}
+
+// Decorations and highlights of hidden text are drawn over the ellipsis.
+static BOOL RCTIsDecorated(NSDictionary<NSAttributedStringKey, id> *attributes)
+{
+  return attributes[NSUnderlineStyleAttributeName] != nil || attributes[NSStrikethroughStyleAttributeName] != nil ||
+      attributes[RCTCustomDecorationAttributeName] != nil ||
+      attributes[RCTAttributedStringIsHighlightedAttributeName] != nil;
+}
+
+/*
+ * The end of a text is plain if hiding it does not change the lines before it. Returns where the plain end starts, at
+ * `minimumLocation` or later, and the length of the text if there are decorations behind `minimumLocation`.
+ *
+ * Hidden text moves visible lines if it is taller than they are: `RCTApplyBaselineOffset` uses the tallest font and the
+ * largest line height of the whole text, and a truncated line is as tall as its tallest hidden character. So a plain
+ * end has no special characters, its fonts have the same metrics, and its line height is the one of the paragraph at
+ * `minimumLocation`, which is the one of the first character of that paragraph.
+ */
+static NSUInteger RCTPlainTailLocation(NSAttributedString *attributedString, NSUInteger minimumLocation)
+{
+  NSUInteger location = attributedString.length;
+  UIFont *lastFont = [attributedString attribute:NSFontAttributeName atIndex:location - 1 effectiveRange:nil];
+  NSUInteger paragraphLocation;
+  [attributedString.string getParagraphStart:&paragraphLocation
+                                         end:nil
+                                 contentsEnd:nil
+                                    forRange:NSMakeRange(minimumLocation, 0)];
+  NSParagraphStyle *visibleStyle = [attributedString attribute:NSParagraphStyleAttributeName
+                                                       atIndex:paragraphLocation
+                                                effectiveRange:nil];
+  NSMutableDictionary<UIFont *, NSCharacterSet *> *specialCharacterSets = [NSMutableDictionary new];
+  while (location > minimumLocation) {
+    NSRange range;
+    NSDictionary<NSAttributedStringKey, id> *attributes = [attributedString attributesAtIndex:location - 1
+                                                                               effectiveRange:&range];
+    if (RCTIsDecorated(attributes)) {
+      return attributedString.length;
+    }
+
+    UIFont *font = attributes[NSFontAttributeName];
+    NSParagraphStyle *style = attributes[NSParagraphStyleAttributeName];
+    if (font == nil || font.ascender != lastFont.ascender || font.descender != lastFont.descender ||
+        font.lineHeight != lastFont.lineHeight || style.maximumLineHeight != visibleStyle.maximumLineHeight) {
+      return location;
+    }
+
+    NSCharacterSet *specialCharacterSet = specialCharacterSets[font] ?: RCTSpecialCharacterSet(font);
+    specialCharacterSets[font] = specialCharacterSet;
+    NSUInteger start = MAX(range.location, minimumLocation);
+    NSRange specialRange = [attributedString.string rangeOfCharacterFromSet:specialCharacterSet
+                                                                    options:NSBackwardsSearch
+                                                                      range:NSMakeRange(start, location - start)];
+    if (specialRange.location != NSNotFound) {
+      return NSMaxRange(specialRange);
+    }
+    location = start;
+  }
+  return location;
+}
+
+// Whether the lines of a text storage with only the first `length` characters of a text look like those of the whole
+// text: they end before `length`, or the last one is truncated before it. Sets `isTooShort` to NO if more characters
+// would not change the answer.
+static BOOL RCTLinesEndBeforeLength(NSTextStorage *textStorage, NSUInteger length, BOOL *isTooShort)
+{
+  NSLayoutManager *layoutManager = textStorage.layoutManagers.firstObject;
+  NSTextContainer *textContainer = layoutManager.textContainers.firstObject;
+  NSRange glyphRange = [layoutManager glyphRangeForTextContainer:textContainer];
+  if (glyphRange.length == 0) {
+    return NO;
+  }
+  NSUInteger end = NSMaxRange([layoutManager characterRangeForGlyphRange:glyphRange actualGlyphRange:nil]);
+  if (end < length) {
+    // The last line is not truncated, so its paragraph has to end here. TextKit forgets the ellipsis if the visible
+    // lines have at least as many glyphs as the text has characters, which is rare for the whole text.
+    return [textStorage.string characterAtIndex:end - 1] == '\n';
+  }
+
+  NSRange lineGlyphRange;
+  CGRect usedRect = [layoutManager lineFragmentUsedRectForGlyphAtIndex:NSMaxRange(glyphRange) - 1
+                                                        effectiveRange:&lineGlyphRange];
+  NSRange truncatedGlyphRange =
+      [layoutManager truncatedGlyphRangeInLineFragmentForGlyphAtIndex:lineGlyphRange.location];
+  if (truncatedGlyphRange.location == NSNotFound) {
+    return NO;
+  }
+
+  // The last characters are left out because a ligature or a letter form can depend on the characters that follow it.
+  NSUInteger truncatedLocation = [layoutManager characterIndexForGlyphAtIndex:truncatedGlyphRange.location];
+  if (truncatedLocation + 16 > length) {
+    return NO;
+  }
+  *isTooShort = NO;
+
+  // If the ellipsis does not fit into the line, a background color can be wider when more text follows.
+  if (floatEquality(CGRectGetWidth(usedRect), textContainer.size.width)) {
+    return NO;
+  }
+
+  // A line with right-to-left text or another line break mode can be truncated somewhere else when more text follows.
+  NSParagraphStyle *style = [textStorage attribute:NSParagraphStyleAttributeName
+                                           atIndex:truncatedLocation
+                                    effectiveRange:nil];
+  std::vector<unsigned char> bidiLevels(lineGlyphRange.length);
+  [layoutManager getGlyphsInRange:lineGlyphRange
+                           glyphs:nil
+                       properties:nil
+                 characterIndexes:nil
+                       bidiLevels:bidiLevels.data()];
+  if (truncatedLocation == 0 || style.lineBreakMode != NSLineBreakByWordWrapping ||
+      style.baseWritingDirection == NSWritingDirectionRightToLeft ||
+      std::ranges::any_of(bidiLevels, [](unsigned char level) { return level != 0; })) {
+    return NO;
+  }
+
+  // A decoration that goes on in the hidden text ends somewhere else when more text follows.
+  NSRange range = NSMakeRange(truncatedLocation, 0);
+  while (NSMaxRange(range) < length) {
+    if (RCTIsDecorated([textStorage attributesAtIndex:NSMaxRange(range) effectiveRange:&range])) {
+      return NO;
+    }
+  }
+  return YES;
+}
+
 // Text is laid out with an unbounded height, as during measurement, so that lines and attachments end up where
 // measurement placed them. A container clamped to the frame height makes TextKit squeeze the remaining content into
 // the last line that fits. The paragraph view clips the drawing to its bounds.
@@ -180,9 +337,9 @@ static CGSize RCTTextLayoutSizeForFrameSize(CGSize frameSize, const ParagraphAtt
   // Only the maximum width is read here. TextLayoutManager::measure relies on that: its cache key leaves out the
   // minimum size and the maximum height.
   CGSize maximumSize = CGSize{layoutConstraints.maximumSize.width, CGFLOAT_MAX};
-  NSTextStorage *textStorage = [self _textStorageAndLayoutManagerWithAttributesString:attributedString
-                                                                  paragraphAttributes:paragraphAttributes
-                                                                                 size:maximumSize];
+  NSTextStorage *textStorage = [self _visibleTextStorageWithAttributedString:attributedString
+                                                         paragraphAttributes:paragraphAttributes
+                                                                        size:maximumSize];
 
   return [self _measureTextStorage:textStorage paragraphAttributes:paragraphAttributes layoutContext:layoutContext];
 }
@@ -261,10 +418,10 @@ static CGSize RCTTextLayoutSizeForFrameSize(CGSize frameSize, const ParagraphAtt
                        frame:(CGRect)frame
            drawHighlightPath:(void (^_Nullable)(UIBezierPath *highlightPath))block
 {
-  NSTextStorage *textStorage = [self
-      _textStorageAndLayoutManagerWithAttributesString:[self _nsAttributedStringFromAttributedString:attributedString]
-                                   paragraphAttributes:paragraphAttributes
-                                                  size:RCTTextLayoutSizeForFrameSize(frame.size, paragraphAttributes)];
+  NSTextStorage *textStorage =
+      [self _visibleTextStorageWithAttributedString:[self _nsAttributedStringFromAttributedString:attributedString]
+                                paragraphAttributes:paragraphAttributes
+                                               size:RCTTextLayoutSizeForFrameSize(frame.size, paragraphAttributes)];
   NSLayoutManager *layoutManager = textStorage.layoutManagers.firstObject;
   NSTextContainer *textContainer = layoutManager.textContainers.firstObject;
 
@@ -562,6 +719,56 @@ static CGSize RCTTextLayoutSizeForFrameSize(CGSize frameSize, const ParagraphAtt
                             }];
 
   return maximumFontSize;
+}
+
+/*
+ * A text storage for measuring and drawing. It leaves out most of the hidden text when `maximumNumberOfLines` truncates
+ * a long text, because TextKit gives the whole rest of the paragraph to the last line and makes glyphs for all of it.
+ * Where the hidden text matters as well, use `_textStorageAndLayoutManagerWithAttributesString:`.
+ */
+- (NSTextStorage *)_visibleTextStorageWithAttributedString:(NSAttributedString *)attributedString
+                                       paragraphAttributes:(ParagraphAttributes)paragraphAttributes
+                                                      size:(CGSize)size
+{
+  NSUInteger length = attributedString.length;
+  // TextKit breaks the lines of a text with more than 512 characters in a slightly different way.
+  NSUInteger minimumCut = length > 512 ? 513 : 1;
+  // Leaving out less than a third would not save much.
+  NSUInteger maximumCut = 2 * length / 3;
+  if (length > 64 && minimumCut < maximumCut && paragraphAttributes.maximumNumberOfLines > 0 &&
+      paragraphAttributes.ellipsizeMode == EllipsizeMode::Tail && !paragraphAttributes.adjustsFontSizeToFit) {
+    // The first font can be the one of a large title.
+    UIFont *firstFont = [attributedString attribute:NSFontAttributeName atIndex:0 effectiveRange:nil];
+    UIFont *lastFont = [attributedString attribute:NSFontAttributeName atIndex:length - 1 effectiveRange:nil];
+    CGFloat charactersPerLine =
+        MAX(size.width, 0) / std::min(RCTSmallAverageWidth(firstFont), RCTSmallAverageWidth(lastFont));
+    CGFloat visibleLength = 32 + paragraphAttributes.maximumNumberOfLines * charactersPerLine;
+    if (visibleLength < maximumCut) {
+      NSString *string = attributedString.string;
+      NSUInteger tailLocation = RCTPlainTailLocation(attributedString, static_cast<NSUInteger>(visibleLength));
+      BOOL isTooShort = YES;
+      for (NSUInteger cut = MAX(tailLocation + 1, minimumCut); isTooShort && cut < maximumCut; cut *= 3) {
+        cut = NSMaxRange([string rangeOfComposedCharacterSequenceAtIndex:cut - 1]);
+        NSMutableAttributedString *prefix =
+            [[attributedString attributedSubstringFromRange:NSMakeRange(0, cut)] mutableCopy];
+        NSRange hiddenRange = NSMakeRange(cut, length - cut);
+        if ([string rangeOfString:@"\n" options:NSLiteralSearch range:hiddenRange].location != NSNotFound) {
+          // The newline of the paragraph lets a background color reach the end of the line.
+          [prefix.mutableString appendString:@"\n"];
+        }
+        NSTextStorage *textStorage = [self _textStorageAndLayoutManagerWithAttributesString:prefix
+                                                                        paragraphAttributes:paragraphAttributes
+                                                                                       size:size];
+        if (RCTLinesEndBeforeLength(textStorage, cut, &isTooShort)) {
+          return textStorage;
+        }
+      }
+    }
+  }
+
+  return [self _textStorageAndLayoutManagerWithAttributesString:attributedString
+                                            paragraphAttributes:paragraphAttributes
+                                                           size:size];
 }
 
 - (NSTextStorage *)_textStorageAndLayoutManagerWithAttributesString:(NSAttributedString *)attributedString
