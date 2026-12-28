@@ -527,6 +527,15 @@ export interface ViewStyle extends FlexStyle, ShadowStyleIOS, TransformsStyle {
    * Controls whether the View can be the target of touch events.
    */
   pointerEvents?: 'box-none' | 'none' | 'box-only' | 'auto' | undefined;
+  /**
+   * Which touch gestures native views like `ScrollView` may take over from
+   * JavaScript, like in CSS: `auto`, `none`, `manipulation`, or a combination
+   * of `pan-x` (or `pan-left` or `pan-right`), `pan-y` (or `pan-up` or
+   * `pan-down`) and `pinch-zoom`, for example `pan-y pinch-zoom`.
+   *
+   * Only with the shared pointer events backend.
+   */
+  touchAction?: string | undefined;
   isolation?: 'auto' | 'isolate' | undefined;
   cursor?: CursorValue | undefined;
   boxShadow?: ReadonlyArray<BoxShadowValue> | string | undefined;

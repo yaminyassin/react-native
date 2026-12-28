@@ -3723,6 +3723,7 @@ void facebook::react::fromRawValue(const facebook::react::PropsParserContext&, c
 void facebook::react::fromRawValue(const facebook::react::PropsParserContext&, const facebook::react::RawValue& value, facebook::react::Size& result);
 void facebook::react::fromRawValue(const facebook::react::PropsParserContext&, const facebook::react::RawValue& value, facebook::react::TextAlignmentVertical& result);
 void facebook::react::fromRawValue(const facebook::react::PropsParserContext&, const facebook::react::RawValue& value, facebook::react::TextWidthMode& result);
+void facebook::react::fromRawValue(const facebook::react::PropsParserContext&, const facebook::react::RawValue& value, facebook::react::TouchAction& result);
 void facebook::react::fromRawValue(const facebook::react::PropsParserContext&, const facebook::react::RawValue& value, facebook::react::ValueUnit& result);
 void facebook::react::fromRawValue(const facebook::react::PropsParserContext&, const facebook::react::RawValue& value, facebook::yoga::BoxSizing& result);
 void facebook::react::fromRawValue(const facebook::react::PropsParserContext&, const facebook::react::RawValue& value, facebook::yoga::Style::SizeLength& result);
@@ -3760,6 +3761,8 @@ constexpr facebook::react::HighResDuration facebook::react::operator-(const face
 constexpr facebook::react::HighResTimeStamp facebook::react::operator+(const facebook::react::HighResTimeStamp& lhs, const facebook::react::HighResDuration& rhs);
 constexpr facebook::react::HighResTimeStamp facebook::react::operator-(const facebook::react::HighResTimeStamp& lhs, const facebook::react::HighResDuration& rhs);
 constexpr facebook::react::ModalHostViewSupportedOrientationsMask facebook::react::operator|(facebook::react::ModalHostViewSupportedOrientationsMask const lhs, enum facebook::react::ModalHostViewSupportedOrientations const rhs);
+constexpr facebook::react::TouchAction facebook::react::operator&(facebook::react::TouchAction lhs, facebook::react::TouchAction rhs);
+constexpr facebook::react::TouchAction facebook::react::operator|(facebook::react::TouchAction lhs, facebook::react::TouchAction rhs);
 constexpr void facebook::react::operator|=(facebook::react::ModalHostViewSupportedOrientationsMask& lhs, enum facebook::react::ModalHostViewSupportedOrientations const rhs);
 facebook::react::EdgeInsets facebook::react::operator*(const facebook::react::EdgeInsets& edgeInsets, const facebook::react::Transform& transform);
 facebook::react::Point facebook::react::operator*(const facebook::react::Point& point, const facebook::react::Transform& transform);
@@ -4123,6 +4126,7 @@ class facebook::react::BaseViewProps : public facebook::react::YogaStylableProps
   public facebook::react::SharedColor outlineColor;
   public facebook::react::SharedColor shadowColor;
   public facebook::react::Size shadowOffset;
+  public facebook::react::TouchAction touchAction;
   public facebook::react::Transform resolveTransform(const facebook::react::LayoutMetrics& layoutMetrics) const;
   public facebook::react::Transform transform;
   public facebook::react::TransformOrigin transformOrigin;
@@ -7698,6 +7702,18 @@ enum facebook::react::TimerSource {
   Unknown,
 }
 
+enum facebook::react::TouchAction : uint8_t {
+  Auto,
+  None,
+  PanDown,
+  PanLeft,
+  PanRight,
+  PanUp,
+  PanX,
+  PanY,
+  PinchZoom,
+}
+
 enum facebook::react::TransformOperationType : uint8_t {
   Arbitrary,
   Identity,
@@ -8861,12 +8877,20 @@ struct facebook::react::ViewEvents {
 }
 
 enum facebook::react::ViewEvents::Offset : std::size_t {
+  AuxClick,
+  AuxClickCapture,
   Click,
   ClickCapture,
+  ContextMenu,
+  ContextMenuCapture,
   GotPointerCapture,
+  GotPointerCaptureCapture,
   LostPointerCapture,
+  LostPointerCaptureCapture,
   MoveShouldSetResponder,
   MoveShouldSetResponderCapture,
+  PointerCancel,
+  PointerCancelCapture,
   PointerDown,
   PointerDownCapture,
   PointerEnter,
@@ -8879,6 +8903,8 @@ enum facebook::react::ViewEvents::Offset : std::size_t {
   PointerOutCapture,
   PointerOver,
   PointerOverCapture,
+  PointerRawUpdate,
+  PointerRawUpdateCapture,
   PointerUp,
   PointerUpCapture,
   ResponderEnd,

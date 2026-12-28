@@ -9,6 +9,7 @@
 
 #include <algorithm>
 
+#include <react/featureflags/ReactNativeFeatureFlags.h>
 #include <react/renderer/components/view/BackgroundImagePropsConversions.h>
 #include <react/renderer/components/view/BoxShadowPropsConversions.h>
 #include <react/renderer/components/view/FilterPropsConversions.h>
@@ -297,6 +298,15 @@ BaseViewProps::BaseViewProps(
           "pointerEvents",
           sourceProps.pointerEvents,
           {})),
+      touchAction(
+          ReactNativeFeatureFlags::enableSharedPointerEventsBackend()
+              ? convertRawProp(
+                    context,
+                    rawProps,
+                    "touchAction",
+                    sourceProps.touchAction,
+                    TouchAction::Auto)
+              : TouchAction::Auto),
       hitSlop(convertRawProp(
           context,
           rawProps,
@@ -446,6 +456,23 @@ void BaseViewProps::setProp(
     SET_CASCADED_RECTANGLE_EDGES(borderColors, "border", "Color", value);
     SET_CASCADED_RECTANGLE_CORNERS(borderCurves, "border", "Curve", value);
     SET_CASCADED_RECTANGLE_EDGES(borderStyles, "border", "Style", value);
+  }
+
+  if (!ReactNativeFeatureFlags::enableSharedPointerEventsBackend()) {
+    return;
+  }
+  switch (hash) {
+    RAW_SET_PROP_SWITCH_CASE_BASIC(touchAction);
+    VIEW_EVENT_CASE(PointerCancel);
+    VIEW_EVENT_CASE(PointerCancelCapture);
+    VIEW_EVENT_CASE(GotPointerCaptureCapture);
+    VIEW_EVENT_CASE(LostPointerCaptureCapture);
+    VIEW_EVENT_CASE(AuxClick);
+    VIEW_EVENT_CASE(AuxClickCapture);
+    VIEW_EVENT_CASE(ContextMenu);
+    VIEW_EVENT_CASE(ContextMenuCapture);
+    VIEW_EVENT_CASE(PointerRawUpdate);
+    VIEW_EVENT_CASE(PointerRawUpdateCapture);
   }
 }
 
