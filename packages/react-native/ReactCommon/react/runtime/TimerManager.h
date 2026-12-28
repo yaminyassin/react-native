@@ -10,6 +10,9 @@
 #include <react/cxxstableapi/FrameworksGuard.h>
 
 #include <React/RuntimeExecutor.h>
+#include <memory>
+#include <mutex>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -84,6 +87,14 @@ class TimerManager {
 
   // A map (id => callback func) of the currently active JS timers
   std::unordered_map<TimerHandle, TimerCallback> timers_;
+
+  // The thread that owns timers_. Platforms may use another one for callTimer.
+  std::thread::id jsThreadId_;
+
+  // The active intervals, each with its call that waits for the JS thread, if
+  // there is one. It expires when the call runs or is discarded.
+  std::unordered_map<TimerHandle, std::weak_ptr<void>> waitingIntervalCalls_;
+  std::mutex waitingIntervalCallsMutex_;
 
   // Each timeout that is registered on this queue gets a sequential id.  This
   // is the global count from which those are assigned.
