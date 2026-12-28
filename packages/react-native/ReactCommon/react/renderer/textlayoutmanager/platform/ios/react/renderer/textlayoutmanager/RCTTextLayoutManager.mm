@@ -121,7 +121,7 @@ using namespace facebook::react;
 @end
 
 @implementation RCTTextLayoutManager {
-  SimpleThreadSafeCache<AttributedString, std::shared_ptr<void>, 256> _cache;
+  SimpleThreadSafeCache<AttributedString, std::shared_ptr<void>, 256, TextCacheWeight> _cache;
 }
 
 static NSLineBreakMode RCTNSLineBreakModeFromEllipsizeMode(EllipsizeMode ellipsizeMode)

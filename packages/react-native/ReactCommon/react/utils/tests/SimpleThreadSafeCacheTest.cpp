@@ -15,6 +15,15 @@
 
 namespace facebook::react {
 
+// Strings with one character have no weight.
+struct StringWeight {
+  static constexpr size_t maxWeight = 10;
+
+  size_t operator()(const std::string& key) const {
+    return key.size() > 1 ? key.size() : 0;
+  }
+};
+
 TEST(EvictingCacheMapTest, BasicInsertAndGet) {
   SimpleThreadSafeCache<int, std::string, 3> cache;
   EXPECT_EQ(cache.get(1), ""); // Default constructed value is returned
@@ -71,6 +80,64 @@ TEST(EvictingCacheMapTest, StoresEachKeyOnce) {
   cache.get(second, []() { return 2; }); // should evict `first`
   EXPECT_EQ(first.use_count(), 1);
   EXPECT_EQ(second.use_count(), 2);
+}
+
+TEST(EvictingCacheMapTest, EvictsLeastRecentlyUsedEntriesAboveMaxWeight) {
+  SimpleThreadSafeCache<std::string, int, 100, StringWeight> cache;
+  cache.get("aaaa", []() { return 1; });
+  cache.get("bbb", []() { return 2; });
+  cache.get("ccc", []() { return 3; }); // 10 characters fit
+  EXPECT_EQ(cache.get("aaaa"), 1);
+  cache.get("dddd", []() { return 4; }); // should evict "bbb" and "ccc"
+
+  EXPECT_EQ(cache.get("aaaa"), 1);
+  EXPECT_EQ(cache.get("bbb"), 0);
+  EXPECT_EQ(cache.get("ccc"), 0);
+  EXPECT_EQ(cache.get("dddd"), 4);
+}
+
+TEST(EvictingCacheMapTest, KeepsEntriesWithoutWeightAboveMaxWeight) {
+  SimpleThreadSafeCache<std::string, int, 100, StringWeight> cache;
+  cache.get("a", []() { return 1; });
+  cache.get("bbbbbb", []() { return 2; });
+  cache.get("c", []() { return 3; });
+  cache.get("dddddd", []() { return 4; }); // should evict "bbbbbb"
+
+  EXPECT_EQ(cache.get("a"), 1);
+  EXPECT_EQ(cache.get("bbbbbb"), 0);
+  EXPECT_EQ(cache.get("c"), 3);
+  EXPECT_EQ(cache.get("dddddd"), 4);
+}
+
+TEST(EvictingCacheMapTest, KeepsNewestEntryAboveMaxWeight) {
+  SimpleThreadSafeCache<std::string, int, 100, StringWeight> cache;
+  cache.get("aa", []() { return 1; });
+  cache.get("longer than the limit", []() { return 2; });
+  EXPECT_EQ(cache.get("aa"), 0);
+  EXPECT_EQ(cache.get("longer than the limit"), 2);
+
+  // The next entries have the whole limit for themselves.
+  cache.get("bbbbb", []() { return 3; });
+  cache.get("ccccc", []() { return 4; });
+  EXPECT_EQ(cache.get("longer than the limit"), 0);
+  EXPECT_EQ(cache.get("bbbbb"), 3);
+  EXPECT_EQ(cache.get("ccccc"), 4);
+}
+
+TEST(EvictingCacheMapTest, LimitsNumberOfEntriesBelowMaxWeight) {
+  SimpleThreadSafeCache<std::string, int, 2, StringWeight> cache;
+  cache.get("aa", []() { return 1; });
+  cache.get("b", []() { return 2; });
+  cache.get("cc", []() { return 3; }); // should evict "aa"
+  EXPECT_EQ(cache.get("aa"), 0);
+  EXPECT_EQ(cache.get("b"), 2);
+  EXPECT_EQ(cache.get("cc"), 3);
+
+  // The weight of "aa" is free again.
+  cache.get("dddddddd", []() { return 4; }); // should evict "b"
+  EXPECT_EQ(cache.get("b"), 0);
+  EXPECT_EQ(cache.get("cc"), 3);
+  EXPECT_EQ(cache.get("dddddddd"), 4);
 }
 
 TEST(EvictingCacheMapTest, KeyAndValueOutliveEviction) {
