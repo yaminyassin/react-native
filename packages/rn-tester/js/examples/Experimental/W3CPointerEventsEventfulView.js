@@ -39,8 +39,7 @@ export default function EventfulView(props: {
 }): React.Node {
   const ref = useRef<?React.ElementRef<typeof View>>();
   useEffect(() => {
-    // $FlowFixMe[prop-missing] Using private property
-    setTag(ref.current?._nativeTag);
+    setTag(ref.current?.__nativeTag);
   }, [ref]);
 
   const {
@@ -66,14 +65,14 @@ export default function EventfulView(props: {
     onCancelCapture,
     ...restProps
   } = props;
-  const [tag, setTag] = useState<?string>('');
+  const [tag, setTag] = useState<?number>();
 
   const eventLog =
     (eventName: string, handler: ?(e: PointerEvent) => void) =>
     (event: PointerEvent) => {
       // $FlowFixMe[incompatible-use]
       // $FlowFixMe[prop-missing] Using private property
-      log(`${name} - ${eventName} - target: ${event.target._nativeTag}`);
+      log(`${name} - ${eventName} - target: ${event.target.__nativeTag}`);
       handler?.(event);
     };
 
