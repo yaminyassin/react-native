@@ -612,7 +612,7 @@ constructor(context: Context, private val fpsListener: FpsListener? = null) :
         NativeGestureUtil.notifyNativeGestureEnded(this, ev)
       }
       dragging = false
-      handlePostTouchScrolling(Math.round(velocityX), Math.round(velocityY))
+      handlePostTouchScrolling(Math.round(velocityX), Math.round(velocityY), isTouch = true)
     }
 
     if (action == MotionEvent.ACTION_DOWN) {
@@ -826,8 +826,11 @@ constructor(context: Context, private val fpsListener: FpsListener? = null) :
    * momentum scrolling (fling) or because you have pagingEnabled on the scroll view. Because we
    * don't get any events from Android about this lifecycle, we do all our detection by creating a
    * runnable that checks if we scrolled in the last frame and if so assumes we are still scrolling.
+   * Scrolling is over after three checks without movement, because an animation can begin late. The
+   * fling of a finger is over as soon as Android's scroller has finished. A mouse wheel or a key
+   * waits, because more of them can follow.
    */
-  private fun handlePostTouchScrolling(velocityX: Int, velocityY: Int) {
+  private fun handlePostTouchScrolling(velocityX: Int, velocityY: Int, isTouch: Boolean = false) {
     if (postTouchRunnable != null) return
 
     if (sendMomentumEvents) {
@@ -841,9 +844,12 @@ constructor(context: Context, private val fpsListener: FpsListener? = null) :
         object : Runnable {
           private var snappingToPage = false
           private var stableFrames = 0
+          private var flinging = false
 
           override fun run() {
-            if (activelyScrolling) {
+            val arrived =
+                flinging && !dragging && (snappingToPage || !pagingEnabled) && hasFlingArrived()
+            if (activelyScrolling && !arrived) {
               activelyScrolling = false
               stableFrames = 0
               this@ReactScrollView.postOnAnimationDelayed(
@@ -854,7 +860,7 @@ constructor(context: Context, private val fpsListener: FpsListener? = null) :
               ReactScrollViewHelper.updateFabricScrollState(this@ReactScrollView)
               stableFrames++
 
-              if (stableFrames >= 3) {
+              if (stableFrames >= 3 || arrived) {
                 postTouchRunnable = null
                 if (momentumEndPending) {
                   momentumEndPending = false
@@ -875,10 +881,21 @@ constructor(context: Context, private val fpsListener: FpsListener? = null) :
                 )
               }
             }
+            flinging = isTouch && scroller != null && !scroller.isFinished
           }
         }
     postOnAnimationDelayed(postTouchRunnable, ReactScrollViewHelper.MOMENTUM_DELAY)
   }
+
+  /**
+   * Whether the last fling has moved the content to where it was going, or to the edge. False when
+   * something else has stopped it elsewhere, such as a call of scrollTo, or moves the content now.
+   */
+  private fun hasFlingArrived(): Boolean =
+      scroller != null &&
+          scroller.isFinished &&
+          !getFlingAnimator().isStarted &&
+          scrollY == scroller.finalY.coerceIn(0, getMaxScrollY())
 
   private fun cancelPostTouchScrolling() {
     if (postTouchRunnable != null) {
