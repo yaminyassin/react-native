@@ -256,6 +256,65 @@ jsi::Value NativeDOM::getParentNode(
   return parentShadowNode->getInstanceHandle(rt);
 }
 
+jsi::Value NativeDOM::getRelatedNode(
+    jsi::Runtime& rt,
+    jsi::Value nativeNodeReference,
+    const std::string& relation) {
+  auto currentRevision = getCurrentShadowTreeRevision(rt, nativeNodeReference);
+  if (currentRevision == nullptr) {
+    return jsi::Value::null();
+  }
+
+  auto isFirstChild = relation == "firstChild";
+  auto isChild = isFirstChild || relation == "lastChild";
+
+  const ShadowNode* relatedNode = nullptr;
+  if (nativeNodeReference.isNumber()) {
+    // The only child node of the document is the root node.
+    relatedNode = isChild ? currentRevision.get() : nullptr;
+  } else {
+    auto shadowNode = getShadowNode(rt, nativeNodeReference);
+    auto isRoot = ShadowNode::sameFamily(*currentRevision, *shadowNode);
+    auto ancestors = shadowNode->getFamily().getAncestors(*currentRevision);
+    if (ancestors.empty() && !isRoot) {
+      return jsi::Value::null();
+    }
+
+    if (isChild) {
+      const auto& children = isRoot ? currentRevision->getChildren()
+                                    : ancestors.back()
+                                          .first.get()
+                                          .getChildren()
+                                          .at(ancestors.back().second)
+                                          ->getChildren();
+      if (!children.empty()) {
+        relatedNode = (isFirstChild ? children.front() : children.back()).get();
+      }
+    } else if (!isRoot) {
+      const auto& parentNode = ancestors.back().first.get();
+      if (!parentNode.getInstanceHandle(rt).isObject()) {
+        return jsi::Value::undefined();
+      }
+      const auto& siblings = parentNode.getChildren();
+      // If this is the first child, the index of the previous sibling wraps
+      // around and is out of bounds too.
+      auto index = static_cast<size_t>(ancestors.back().second) +
+          (relation == "nextSibling" ? 1 : -1);
+      if (index < siblings.size()) {
+        relatedNode = siblings[index].get();
+      }
+    }
+  }
+
+  if (relatedNode == nullptr) {
+    return jsi::Value::null();
+  }
+
+  auto instanceHandle = relatedNode->getInstanceHandle(rt);
+  return instanceHandle.isObject() ? std::move(instanceHandle)
+                                   : jsi::Value::undefined();
+}
+
 bool NativeDOM::isConnected(jsi::Runtime& rt, jsi::Value nativeNodeReference) {
   auto currentRevision = getCurrentShadowTreeRevision(rt, nativeNodeReference);
   if (currentRevision == nullptr) {
