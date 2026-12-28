@@ -12,11 +12,12 @@
 import '@react-native/fantom/src/setUpDefaultReactNativeEnvironment';
 import type {FlatListProps} from 'react-native';
 
+import isUnreachable from '../../../src/private/__tests__/utilities/isUnreachable';
 import * as Fantom from '@react-native/fantom';
 import nullthrows from 'nullthrows';
 import * as React from 'react';
 import {createRef} from 'react';
-import {FlatList, Text, View} from 'react-native';
+import {FlatList, StyleSheet, Text, View} from 'react-native';
 
 function testPropPropagatedToMountingLayer<TValue>({
   propName,
@@ -73,6 +74,62 @@ function testPropPropagatedToMountingLayer<TValue>({
     });
   });
 }
+
+type Tile = {key: string, title: string};
+
+function createTiles(count: number): Array<Tile> {
+  return Array.from({length: count}, (_, i) => ({
+    key: String(i),
+    title: String(i),
+  }));
+}
+
+function renderTile({item}: {item: Tile, ...}): React.Node {
+  return <Text style={styles.tile}>{item.title}</Text>;
+}
+
+function renderGrid(
+  root: Fantom.Root,
+  {
+    numColumns = 3,
+    renderItem = renderTile,
+    ...props
+  }: Partial<FlatListProps<Tile>>,
+): void {
+  Fantom.runTask(() => {
+    root.render(
+      <FlatList
+        {...props}
+        key={numColumns}
+        numColumns={numColumns}
+        columnWrapperStyle={styles.row}
+        renderItem={renderItem}
+      />,
+    );
+  });
+}
+
+// The titles of the tiles that `renderGrid` rendered, by row.
+function getRows(root: Fantom.Root): Array<Array<string>> {
+  const [content] = root.getRenderedOutput({props: []}).toJSONObject().children;
+  const rows = [];
+  for (const row of typeof content === 'object' ? content.children : []) {
+    if (typeof row === 'object' && row.children.length > 0) {
+      rows.push(
+        row.children.map(tile =>
+          typeof tile === 'object' ? tile.children.join('') : tile,
+        ),
+      );
+    }
+  }
+  return rows;
+}
+
+const styles = StyleSheet.create({
+  // Keeps the view of a row from being flattened.
+  row: {overflow: 'hidden'},
+  tile: {height: 100},
+});
 
 describe('<FlatList>', () => {
   describe('props', () => {
@@ -304,6 +361,290 @@ describe('<FlatList>', () => {
             </rn-view>
           </rn-scrollView>,
         );
+      });
+
+      describe('when the render window moves', () => {
+        let timerMock: Fantom.TimerMock | null = null;
+
+        afterEach(() => {
+          const timers = timerMock;
+          timerMock = null;
+          timers?.uninstall();
+        });
+
+        function renderScrollableGrid({
+          data = createTiles(90),
+          ...props
+        }: Partial<FlatListProps<Tile>>): {
+          root: Fantom.Root,
+          scrollTo: (y: number) => void,
+        } {
+          const timers = Fantom.installTimerMock();
+          timerMock = timers;
+          const root = Fantom.createRoot({
+            viewportWidth: 400,
+            viewportHeight: 200,
+          });
+          const flatListRef = createRef<FlatList<Tile>>();
+          renderGrid(root, {
+            ...props,
+            data,
+            ref: flatListRef,
+          });
+          const scrollView = nullthrows(
+            nullthrows(flatListRef.current).getNativeScrollRef(),
+          );
+          return {
+            root,
+            scrollTo: y => {
+              Fantom.scrollTo(scrollView, {x: 0, y, zoomScale: 1});
+              timers.advanceTimersByTime(50);
+            },
+          };
+        }
+
+        it('renders each item once', () => {
+          const renderCounts = new Map<string, number>();
+          const {scrollTo} = renderScrollableGrid({
+            renderItem: info => {
+              const {key} = info.item;
+              renderCounts.set(key, (renderCounts.get(key) ?? 0) + 1);
+              return renderTile(info);
+            },
+          });
+
+          for (let y = 0; y <= 2800; y += 200) {
+            scrollTo(y);
+          }
+
+          expect(renderCounts.size).toBe(90);
+          expect(Math.max(...renderCounts.values())).toBe(1);
+        });
+
+        it('renders an item that was replaced in the same array', () => {
+          const data = createTiles(90);
+          const {root, scrollTo} = renderScrollableGrid({data});
+          scrollTo(200);
+          expect(getRows(root)[4]).toEqual(['12', '13', '14']);
+
+          data[13] = {key: '13', title: 'replaced'};
+          scrollTo(600);
+
+          expect(getRows(root)[4]).toEqual(['12', 'replaced', '14']);
+        });
+
+        it('keeps the order of items when a cell changes the array it gets', () => {
+          const {root, scrollTo} = renderScrollableGrid({
+            CellRendererComponent: ({cellKey, index, item, ...props}) => {
+              item.reverse();
+              return <View {...props} />;
+            },
+          });
+          scrollTo(200);
+          scrollTo(600);
+
+          expect(getRows(root)[4]).toEqual(['12', '13', '14']);
+        });
+
+        it('does not keep the array of a row that is no longer mounted', () => {
+          let weakRef: ?WeakRef<ReadonlyArray<Tile>>;
+          const {root, scrollTo} = renderScrollableGrid({
+            windowSize: 5,
+            CellRendererComponent: ({cellKey, index, item, ...props}) => {
+              if (index === 12) {
+                weakRef = new WeakRef(item);
+              }
+              return <View {...props} />;
+            },
+          });
+          scrollTo(1000);
+          expect(getRows(root)).toContainEqual(['36', '37', '38']);
+          expect(isUnreachable(nullthrows(weakRef))).toBe(false);
+
+          for (let y = 1200; y <= 2800; y += 200) {
+            scrollTo(y);
+          }
+
+          expect(getRows(root)).not.toContainEqual(['36', '37', '38']);
+          expect(isUnreachable(nullthrows(weakRef))).toBe(true);
+        });
+      });
+
+      [false, true].forEach(strictMode => {
+        describe(`when strictMode is ${String(strictMode)}`, () => {
+          it('renders the rows of new data', () => {
+            const root = Fantom.createRoot();
+            const [a, b, c, d, e, f, g] = createTiles(7);
+
+            renderGrid(root, {strictMode, data: [a, b, c, d]});
+            expect(getRows(root)).toEqual([['0', '1', '2'], ['3']]);
+
+            // Appended items, the first of them in a row that wasn't full.
+            renderGrid(root, {strictMode, data: [a, b, c, d, e, f, g]});
+            expect(getRows(root)).toEqual([
+              ['0', '1', '2'],
+              ['3', '4', '5'],
+              ['6'],
+            ]);
+
+            // Removed, moved and repeated items.
+            renderGrid(root, {strictMode, data: [a, c, b, g, a, a]});
+            expect(getRows(root)).toEqual([
+              ['0', '2', '1'],
+              ['6', '0', '0'],
+            ]);
+
+            // An inserted item and one that was replaced.
+            renderGrid(root, {
+              strictMode,
+              data: [g, a, {...c, title: 'new'}, b],
+            });
+            expect(getRows(root)).toEqual([['6', '0', 'new'], ['1']]);
+
+            renderGrid(root, {strictMode, data: []});
+            expect(getRows(root)).toEqual([]);
+
+            const arrayLike = Object.freeze({
+              length: 4,
+              0: a,
+              1: b,
+              2: c,
+              3: d,
+            });
+            // $FlowFixMe[incompatible-type] - array-like (non-array) data is supported at runtime
+            renderGrid(root, {strictMode, data: arrayLike});
+            expect(getRows(root)).toEqual([['0', '1', '2'], ['3']]);
+
+            // Another number of columns needs another key.
+            renderGrid(root, {strictMode, data: [a, b, c, d], numColumns: 2});
+            expect(getRows(root)).toEqual([
+              ['0', '1'],
+              ['2', '3'],
+            ]);
+          });
+
+          it('renders all items again for new extraData or a new renderItem', () => {
+            const root = Fantom.createRoot();
+            const data = createTiles(4);
+            let suffix = 'a';
+            const renderItem = ({item}: {item: Tile, ...}) => (
+              <Text>{item.title + suffix}</Text>
+            );
+            renderGrid(root, {strictMode, data, renderItem, extraData: 1});
+            expect(getRows(root)).toEqual([['0a', '1a', '2a'], ['3a']]);
+
+            suffix = 'b';
+            renderGrid(root, {strictMode, data, renderItem, extraData: 2});
+            expect(getRows(root)).toEqual([['0b', '1b', '2b'], ['3b']]);
+
+            suffix = 'c';
+            renderGrid(root, {
+              strictMode,
+              data,
+              renderItem: info => renderItem(info),
+              extraData: 2,
+            });
+            expect(getRows(root)).toEqual([['0c', '1c', '2c'], ['3c']]);
+          });
+        });
+      });
+
+      it('renders all items again for any new prop when strictMode is false', () => {
+        const root = Fantom.createRoot();
+        const data = createTiles(4);
+        const renderItem = jest.fn(renderTile);
+        renderGrid(root, {data, renderItem});
+        expect(renderItem).toHaveBeenCalledTimes(4);
+
+        renderGrid(root, {data, renderItem, onScroll: () => {}});
+        expect(renderItem).toHaveBeenCalledTimes(8);
+      });
+
+      it('renders only changed rows again when strictMode is true', () => {
+        const root = Fantom.createRoot();
+        const tiles = createTiles(9);
+        const renderItem = jest.fn(renderTile);
+        const getRenderedItems = (data: ReadonlyArray<Tile>): Array<string> => {
+          renderItem.mockClear();
+          renderGrid(root, {strictMode: true, data, renderItem});
+          return renderItem.mock.calls.map(([{item}]) => item.title);
+        };
+        getRenderedItems(tiles.slice(0, 7));
+
+        expect(getRenderedItems(tiles)).toEqual(['6', '7', '8']);
+        expect(
+          getRenderedItems(
+            tiles.map(tile =>
+              tile.key === '4' ? {...tile, title: 'new'} : tile,
+            ),
+          ),
+        ).toEqual(['3', 'new', '5']);
+      });
+
+      it('supports items that are not objects', () => {
+        const root = Fantom.createRoot();
+        const renderNumbers = (data: ReadonlyArray<?number>) => {
+          Fantom.runTask(() => {
+            root.render(
+              <FlatList
+                data={data}
+                numColumns={3}
+                columnWrapperStyle={styles.row}
+                renderItem={({item}) => (
+                  <Text>{Object.is(item, -0) ? '-0' : String(item)}</Text>
+                )}
+              />,
+            );
+          });
+          return getRows(root);
+        };
+        expect(renderNumbers([NaN, NaN, null, 0, 1, undefined])).toEqual([
+          ['NaN', 'NaN', 'null'],
+          ['0', '1', 'undefined'],
+        ]);
+
+        expect(renderNumbers([NaN, NaN, null, -0, 1, undefined])).toEqual([
+          ['NaN', 'NaN', 'null'],
+          ['-0', '1', 'undefined'],
+        ]);
+      });
+
+      it('reports single items to onViewableItemsChanged', () => {
+        const root = Fantom.createRoot({
+          viewportWidth: 400,
+          viewportHeight: 200,
+        });
+        const onViewableItemsChanged = jest.fn();
+        const flatListRef = createRef<FlatList<Tile>>();
+        const data = createTiles(30);
+        renderGrid(root, {
+          ref: flatListRef,
+          data,
+          getItemLayout: (_data, index) => ({
+            length: 100,
+            offset: 100 * index,
+            index,
+          }),
+          onViewableItemsChanged,
+        });
+        data[4] = {key: '4', title: 'replaced'};
+
+        Fantom.scrollTo(
+          nullthrows(nullthrows(flatListRef.current).getNativeScrollRef()),
+          {x: 0, y: 100, zoomScale: 1},
+        );
+
+        const {viewableItems} = onViewableItemsChanged.mock.lastCall[0];
+        expect(
+          viewableItems.map(({index, item}) => [index, item.title]),
+        ).toEqual([
+          [3, '3'],
+          [4, 'replaced'],
+          [5, '5'],
+          [6, '6'],
+          [7, '7'],
+          [8, '8'],
+        ]);
       });
     });
 
