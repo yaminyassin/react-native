@@ -154,12 +154,9 @@ class BaseTextInputShadowNode
   void updateStateIfNeeded(const LayoutContext &layoutContext)
   {
     Sealable::ensureUnsealed();
-    const auto &stateData = BaseShadowNode::getStateData();
     const auto &reactTreeAttributedString = getAttributedString(layoutContext);
 
-    if (stateData.reactTreeAttributedString.isContentEqual(reactTreeAttributedString) &&
-        stateData.reactTreeAttributedString.getBaseTextAttributes() ==
-            reactTreeAttributedString.getBaseTextAttributes()) {
+    if (!needsStateUpdate(reactTreeAttributedString)) {
       return;
     }
 
@@ -170,6 +167,17 @@ class BaseTextInputShadowNode
             reactTreeAttributedString,
             props.paragraphAttributes,
             props.mostRecentEventCount});
+  }
+
+  /*
+   * Whether `layout()` replaces the text of the state with the given one.
+   */
+  bool needsStateUpdate(const AttributedString &reactTreeAttributedString) const
+  {
+    const auto &stateData = BaseShadowNode::getStateData();
+    return !stateData.reactTreeAttributedString.isContentEqual(reactTreeAttributedString) ||
+        stateData.reactTreeAttributedString.getBaseTextAttributes() !=
+        reactTreeAttributedString.getBaseTextAttributes();
   }
 
   /*
@@ -200,10 +208,19 @@ class BaseTextInputShadowNode
    */
   AttributedStringBox attributedStringBoxToMeasure(const LayoutContext &layoutContext) const
   {
+    // `layout()` replaces the text of the state after the measurement, so the
+    // new text has to be measured here already. If the user has edited the text
+    // since React rendered it, the native view ignores the new text and keeps
+    // the one in the state. Whoever replaced the measure function, as
+    // react-native-live-markdown does, may have written the text to measure to
+    // the state.
+    auto attributedString = getAttributedString(layoutContext);
     bool meaningfulState = BaseShadowNode::getState() &&
         BaseShadowNode::getState()->getRevision() != State::initialRevisionValue &&
         BaseShadowNode::getStateData().reactTreeAttributedString.getBaseTextAttributes().fontSizeMultiplier ==
-            layoutContext.fontSizeMultiplier;
+            layoutContext.fontSizeMultiplier &&
+        (!BaseShadowNode::hasOwnMeasureFunc() || !needsStateUpdate(attributedString) ||
+         BaseShadowNode::getConcreteProps().mostRecentEventCount < BaseShadowNode::getStateData().mostRecentEventCount);
     if (meaningfulState) {
       const auto &stateData = BaseShadowNode::getStateData();
       auto attributedStringBox = stateData.attributedStringBox;
@@ -213,9 +230,7 @@ class BaseTextInputShadowNode
       }
     }
 
-    auto attributedString = meaningfulState ? AttributedString{} : getAttributedString(layoutContext);
-
-    if (attributedString.isEmpty()) {
+    if (meaningfulState || attributedString.isEmpty()) {
       attributedString = getPlaceholderAttributedString(layoutContext);
     }
     return AttributedStringBox{attributedString};

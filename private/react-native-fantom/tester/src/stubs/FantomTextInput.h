@@ -8,10 +8,11 @@
 #pragma once
 
 #include <react/renderer/components/textinput/BaseTextInputProps.h>
-#include <react/renderer/components/view/ConcreteViewShadowNode.h>
+#include <react/renderer/components/textinput/BaseTextInputShadowNode.h>
+#include <react/renderer/components/textinput/TextInputEventEmitter.h>
+#include <react/renderer/components/textinput/TextInputState.h>
 #include <react/renderer/core/ConcreteComponentDescriptor.h>
 #include <react/renderer/core/propsConversions.h>
-#include "../render/TextLayout.h"
 
 namespace facebook::react {
 
@@ -34,41 +35,8 @@ inline constexpr char FantomSinglelineTextInputName[] = "RCTSinglelineTextInputV
 inline constexpr char FantomMultilineTextInputName[] = "RCTMultilineTextInputView";
 
 template <const char *Name>
-class FantomTextInputShadowNode : public ConcreteViewShadowNode<Name, FantomTextInputProps, ViewEventEmitter> {
- public:
-  using Base = ConcreteViewShadowNode<Name, FantomTextInputProps, ViewEventEmitter>;
-  using Base::Base;
-  static ShadowNodeTraits BaseTraits()
-  {
-    auto traits = Base::BaseTraits();
-    traits.set(ShadowNodeTraits::Trait::LeafYogaNode);
-    traits.set(ShadowNodeTraits::Trait::MeasurableYogaNode);
-    return traits;
-  }
-  std::shared_ptr<const TextLayoutManager> textLayoutManager;
-
- protected:
-  Size measureContent(const LayoutContext &context, const LayoutConstraints &constraints) const override
-  {
-    const auto &props = this->getConcreteProps();
-    AttributedString text;
-    text.appendFragment(
-        {.string = props.text.empty() ? props.placeholder : props.text,
-         .textAttributes = props.getEffectiveTextAttributes(context.fontSizeMultiplier),
-         .parentShadowView = {}});
-    auto paragraph = props.paragraphAttributes;
-    if (!props.multiline) {
-      paragraph.maximumNumberOfLines = 1;
-    }
-    return textLayoutManager
-        ->measure(
-            AttributedStringBox{text},
-            paragraph,
-            {.pointScaleFactor = context.pointScaleFactor, .surfaceId = this->getSurfaceId()},
-            constraints)
-        .size;
-  }
-};
+using FantomTextInputShadowNode =
+    BaseTextInputShadowNode<Name, FantomTextInputProps, TextInputEventEmitter, TextInputState>;
 
 template <const char *Name>
 class FantomTextInputComponentDescriptor : public ConcreteComponentDescriptor<FantomTextInputShadowNode<Name>> {
@@ -80,8 +48,8 @@ class FantomTextInputComponentDescriptor : public ConcreteComponentDescriptor<Fa
   void adopt(ShadowNode &node) const override
   {
     Base::adopt(node);
-    static_cast<FantomTextInputShadowNode<Name> &>(node).textLayoutManager =
-        this->contextContainer_->template at<std::shared_ptr<TextLayoutManager>>("TextLayoutManager");
+    static_cast<FantomTextInputShadowNode<Name> &>(node).setTextLayoutManager(
+        this->contextContainer_->template at<std::shared_ptr<TextLayoutManager>>("TextLayoutManager"));
   }
 };
 

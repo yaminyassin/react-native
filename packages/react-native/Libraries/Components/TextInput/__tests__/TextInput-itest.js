@@ -16,7 +16,7 @@ import * as Fantom from '@react-native/fantom';
 import nullthrows from 'nullthrows';
 import * as React from 'react';
 import {createRef, useEffect, useLayoutEffect, useRef} from 'react';
-import {TextInput} from 'react-native';
+import {Text, TextInput, View} from 'react-native';
 
 describe('<TextInput>', () => {
   describe('props', () => {
@@ -385,6 +385,152 @@ describe('<TextInput>', () => {
           <rn-androidTextInput backgroundColor="rgba(255, 255, 255, 1)" />,
         );
       });
+    });
+  });
+
+  describe('size in a form', () => {
+    const SHORT = 'Short';
+    const LONG = 'A text that needs several lines in a field as narrow as this';
+
+    let root: Fantom.Root;
+    let count = 0;
+    let field: React.Node;
+    let neighborValue: string;
+
+    beforeEach(() => {
+      root = Fantom.createRoot();
+      neighborValue = SHORT;
+    });
+
+    afterEach(() => {
+      root.destroy();
+    });
+
+    // The field is between two others, in a container that is as high as its
+    // content.
+    function renderForm(surface: Fantom.Root, width: number = 120): void {
+      Fantom.runTask(() =>
+        surface.render(
+          <View collapsable={false} style={{width}}>
+            <TextInput multiline={true} placeholder="First" />
+            {field}
+            <TextInput multiline={true} value={neighborValue} />
+            <Text>{count}</Text>
+          </View>,
+        ),
+      );
+    }
+
+    function renderField(newField: React.Node): void {
+      field = newField;
+      renderForm(root);
+    }
+
+    function increaseCounter(): void {
+      count++;
+      renderForm(root);
+    }
+
+    function getFrames(surface: Fantom.Root): React.Node {
+      return surface
+        .getRenderedOutput({
+          includeLayoutMetrics: true,
+          props: ['layoutMetrics-frame'],
+        })
+        .toJSX();
+    }
+
+    function expectFramesOfNewForm(width?: number): void {
+      const newRoot = Fantom.createRoot();
+      renderForm(newRoot, width);
+      const frames = getFrames(newRoot);
+      newRoot.destroy();
+
+      expect(getFrames(root)).toEqual(frames);
+    }
+
+    const changes: ReadonlyArray<[string, React.Node, React.Node]> = [
+      [
+        'a longer value',
+        <TextInput key="field" multiline={true} value={SHORT} />,
+        <TextInput key="field" multiline={true} value={LONG} />,
+      ],
+      [
+        'an empty value',
+        <TextInput key="field" multiline={true} value={LONG} />,
+        <TextInput key="field" multiline={true} value="" />,
+      ],
+      [
+        'a longer placeholder',
+        <TextInput key="field" multiline={true} placeholder={SHORT} />,
+        <TextInput key="field" multiline={true} placeholder={LONG} />,
+      ],
+      [
+        'a larger font',
+        <TextInput key="field" multiline={true} value={LONG} />,
+        <TextInput
+          key="field"
+          multiline={true}
+          style={{fontSize: 30}}
+          value={LONG}
+        />,
+      ],
+      [
+        'a longer nested text',
+        <TextInput key="field" multiline={true}>
+          <Text>{SHORT}</Text>
+        </TextInput>,
+        <TextInput key="field" multiline={true}>
+          <Text>{LONG}</Text>
+        </TextInput>,
+      ],
+      [
+        'a field that is removed',
+        <TextInput key="field" multiline={true} value={LONG} />,
+        null,
+      ],
+      [
+        'a field that is added',
+        null,
+        <TextInput key="field" multiline={true} value={LONG} />,
+      ],
+    ];
+
+    for (const [change, before, after] of changes) {
+      describe(`after ${change}`, () => {
+        let framesBefore: React.Node;
+
+        beforeEach(() => {
+          renderField(before);
+          increaseCounter();
+          framesBefore = getFrames(root);
+          renderField(after);
+        });
+
+        it('is right in the same commit', () => {
+          expectFramesOfNewForm();
+          expect(getFrames(root)).not.toEqual(framesBefore);
+        });
+
+        it('is right after commits that change something else', () => {
+          increaseCounter();
+          expectFramesOfNewForm();
+          expect(getFrames(root)).not.toEqual(framesBefore);
+
+          neighborValue = LONG;
+          increaseCounter();
+          increaseCounter();
+          expectFramesOfNewForm();
+        });
+      });
+    }
+
+    it('follows the width of the form', () => {
+      renderField(<TextInput multiline={true} value={LONG} />);
+      increaseCounter();
+
+      renderForm(root, 200);
+      expectFramesOfNewForm(200);
     });
   });
 

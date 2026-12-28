@@ -68,6 +68,10 @@ class YG_EXPORT Node : public ::YGNode {
     return measureFunc_ != nullptr;
   }
 
+  YGMeasureFunc getMeasureFunc() const noexcept {
+    return measureFunc_;
+  }
+
   YGSize measure(
       float availableWidth,
       MeasureMode widthMode,

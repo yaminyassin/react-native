@@ -98,6 +98,14 @@ class YogaLayoutableShadowNode : public LayoutableShadowNode {
       const;
 
   /*
+   * Whether Yoga still measures this node with the function set by this class,
+   * which calls `measureContent()`. False for a node without a measure
+   * function, and after someone replaced the function with
+   * `YGNodeSetMeasureFunc()`. Clones keep the function.
+   */
+  bool hasOwnMeasureFunc() const;
+
+  /*
    * Yoga config associated (only) with this particular node.
    */
   yoga::Config yogaConfig_;

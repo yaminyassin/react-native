@@ -329,6 +329,10 @@ bool YogaLayoutableShadowNode::shouldNewRevisionDirtyMeasurement(
   return true;
 }
 
+bool YogaLayoutableShadowNode::hasOwnMeasureFunc() const {
+  return yogaNode_.getMeasureFunc() == yogaNodeMeasureCallbackConnector;
+}
+
 // Detects the ABA scenario where a freshly-allocated `yogaNode_` happens
 // to land at the same address a previous parent occupied. After such a
 // realloc, any Yoga child whose owner pointer still equals `&yogaNode_`
