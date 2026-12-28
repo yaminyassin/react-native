@@ -35,7 +35,6 @@ import com.facebook.react.bridge.ReadableMap
 import com.facebook.react.bridge.UiThreadUtil.assertOnUiThread
 import com.facebook.react.bridge.UiThreadUtil.runOnUiThread
 import com.facebook.react.common.ReactConstants.TAG
-import com.facebook.react.config.ReactFeatureFlags
 import com.facebook.react.internal.featureflags.ReactNativeFeatureFlags
 import com.facebook.react.touch.OnInterceptTouchEventListener
 import com.facebook.react.touch.ReactHitSlopView
@@ -51,6 +50,7 @@ import com.facebook.react.uimanager.BackgroundStyleApplicator.setFeedbackUnderla
 import com.facebook.react.uimanager.BackgroundStyleApplicator.updatePaddingBoxClip
 import com.facebook.react.uimanager.BlendModeHelper.needsIsolatedLayer
 import com.facebook.react.uimanager.HasElevatedDescendantCache
+import com.facebook.react.uimanager.JSPointerDispatcher
 import com.facebook.react.uimanager.LengthPercentage
 import com.facebook.react.uimanager.LengthPercentageType
 import com.facebook.react.uimanager.MeasureSpecAssertions.assertExplicitMeasureSpec
@@ -333,8 +333,7 @@ public open class ReactViewGroup public constructor(context: Context?) :
   }
 
   override fun onHoverEvent(event: MotionEvent): Boolean {
-    @Suppress("DEPRECATION")
-    if (ReactFeatureFlags.dispatchPointerEvents) {
+    if (JSPointerDispatcher.isEnabled()) {
       // Match the logic from onTouchEvent if pointer events are enabled
       val canBeTarget = canBeTouchTarget(pointerEvents)
       if (canBeTarget || accessibilityHoverSource != null) {

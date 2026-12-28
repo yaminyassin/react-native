@@ -15,10 +15,14 @@ import com.facebook.react.R
 import com.facebook.react.bridge.Callback
 import com.facebook.react.bridge.JavaOnlyMap
 import com.facebook.react.bridge.ReactApplicationContext
+import com.facebook.react.uimanager.events.EventDispatcherProvider
+import com.facebook.react.uimanager.events.FabricEventDispatcher
+import com.facebook.react.uimanager.events.PointerInputHandler
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.*
 import org.junit.runner.RunWith
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
@@ -31,6 +35,7 @@ class DialogModuleTest {
   private lateinit var activityController: ActivityController<FragmentActivity>
   private lateinit var activity: FragmentActivity
   private lateinit var dialogModule: DialogModule
+  private val pointerInputHandler = mock<PointerInputHandler>()
 
   class SimpleCallback : Callback {
     var args: Array<out Any?>? = null
@@ -156,6 +161,14 @@ class DialogModuleTest {
   }
 
   @Test
+  fun testPressIsCancelled() {
+    dialogModule.showAlert(JavaOnlyMap(), SimpleCallback(), SimpleCallback())
+    shadowOf(getMainLooper()).idle()
+
+    verify(pointerInputHandler).cancelPresses()
+  }
+
+  @Test
   fun testNonAppCompatActivityTheme() {
     setupActivity(NON_APP_COMPAT_THEME)
 
@@ -182,9 +195,12 @@ class DialogModuleTest {
     // raising an exception
     activity.setTheme(theme)
 
-    val context: ReactApplicationContext = mock<ReactApplicationContext>()
+    val context =
+        mock<ReactApplicationContext>(extraInterfaces = arrayOf(EventDispatcherProvider::class))
     whenever(context.hasActiveReactInstance()).thenReturn(true)
     whenever(context.currentActivity).thenReturn(activity)
+    val eventDispatcher = FabricEventDispatcher(context, mock(), pointerInputHandler)
+    whenever((context as EventDispatcherProvider).getEventDispatcher()).thenReturn(eventDispatcher)
 
     dialogModule = DialogModule(context)
     dialogModule.onHostResume()
