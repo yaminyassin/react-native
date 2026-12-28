@@ -560,53 +560,54 @@ export default class Pressability {
     if (
       ReactNativeFeatureFlags.shouldPressibilityUseW3CPointerEventsForHover()
     ) {
-      const hoverPointerEvents = {
-        onPointerEnter: undefined as void | ((v: PointerEvent) => void),
-        onPointerLeave: undefined as void | ((v: PointerEvent) => void),
-      };
       // Whether to attach these at all is necessarily decided once: their
-      // presence is what makes the host view listen for pointer enter/leave.
+      // presence is what makes the host view listen for pointer enter/leave,
+      // and they take the place of handlers that the view already has.
       // The callbacks themselves are read from `this._config` at invocation,
       // as every other handler here does, so that `configure` is observed.
-      const configAtCreation = this._config;
-      if (configAtCreation.onHoverIn != null) {
-        hoverPointerEvents.onPointerEnter = (event: PointerEvent) => {
-          this._isHovered = true;
-          this._cancelHoverOutDelayTimeout();
-          const {onHoverIn} = this._config;
-          if (onHoverIn != null) {
-            const delayHoverIn = normalizeDelay(this._config.delayHoverIn);
-            if (delayHoverIn > 0) {
-              event.persist();
-              this._hoverInDelayTimeout = setTimeout(() => {
-                onHoverIn(convertPointerEventToMouseEvent(event));
-              }, delayHoverIn);
-            } else {
-              onHoverIn(convertPointerEventToMouseEvent(event));
-            }
-          }
-        };
-      }
-      if (configAtCreation.onHoverOut != null) {
-        hoverPointerEvents.onPointerLeave = (event: PointerEvent) => {
-          if (this._isHovered) {
-            this._isHovered = false;
-            this._cancelHoverInDelayTimeout();
-            const {onHoverOut} = this._config;
-            if (onHoverOut != null) {
-              const delayHoverOut = normalizeDelay(this._config.delayHoverOut);
-              if (delayHoverOut > 0) {
-                event.persist();
-                this._hoverOutDelayTimeout = setTimeout(() => {
-                  onHoverOut(convertPointerEventToMouseEvent(event));
-                }, delayHoverOut);
-              } else {
-                onHoverOut(convertPointerEventToMouseEvent(event));
-              }
-            }
-          }
-        };
-      }
+      const hoverPointerEvents =
+        this._config.onHoverIn == null && this._config.onHoverOut == null
+          ? null
+          : {
+              onPointerEnter: (event: PointerEvent): void => {
+                this._isHovered = true;
+                this._cancelHoverOutDelayTimeout();
+                const {onHoverIn} = this._config;
+                if (onHoverIn != null) {
+                  const delayHoverIn = normalizeDelay(
+                    this._config.delayHoverIn,
+                  );
+                  if (delayHoverIn > 0) {
+                    event.persist();
+                    this._hoverInDelayTimeout = setTimeout(() => {
+                      onHoverIn(convertPointerEventToMouseEvent(event));
+                    }, delayHoverIn);
+                  } else {
+                    onHoverIn(convertPointerEventToMouseEvent(event));
+                  }
+                }
+              },
+              onPointerLeave: (event: PointerEvent): void => {
+                if (this._isHovered) {
+                  this._isHovered = false;
+                  this._cancelHoverInDelayTimeout();
+                  const {onHoverOut} = this._config;
+                  if (onHoverOut != null) {
+                    const delayHoverOut = normalizeDelay(
+                      this._config.delayHoverOut,
+                    );
+                    if (delayHoverOut > 0) {
+                      event.persist();
+                      this._hoverOutDelayTimeout = setTimeout(() => {
+                        onHoverOut(convertPointerEventToMouseEvent(event));
+                      }, delayHoverOut);
+                    } else {
+                      onHoverOut(convertPointerEventToMouseEvent(event));
+                    }
+                  }
+                }
+              },
+            };
       // $FlowFixMe[incompatible-type] `void` is not `undefined` under experimental.ts_void
       return {
         ...focusEventHandlers,

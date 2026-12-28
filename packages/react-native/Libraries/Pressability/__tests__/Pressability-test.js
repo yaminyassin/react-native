@@ -1145,6 +1145,29 @@ describe('Pressability', () => {
       expect(observed).toEqual([true]);
     });
 
+    it('calls `onHoverOut` without an `onHoverIn`', () => {
+      const PressabilityWithW3CHover = requirePressabilityWithW3CHover();
+      const onHoverOut = jest.fn();
+      const pressability = new PressabilityWithW3CHover({onHoverOut});
+      const handlers = pressability.getEventHandlers();
+
+      dispatchPointerEnter(handlers);
+      expect(onHoverOut).not.toHaveBeenCalled();
+      dispatchPointerLeave(handlers);
+      expect(onHoverOut).toHaveBeenCalledTimes(1);
+    });
+
+    // A component puts these over its own props, so a key without a handler
+    // would remove the handler of the user.
+    it('has no pointer handlers without hover callbacks', () => {
+      const PressabilityWithW3CHover = requirePressabilityWithW3CHover();
+      const pressability = new PressabilityWithW3CHover({onPress: () => {}});
+
+      expect(Object.keys(pressability.getEventHandlers())).not.toEqual(
+        expect.arrayContaining([expect.stringMatching(/^onPointer/)]),
+      );
+    });
+
     it('calls nothing after `reset`', () => {
       const PressabilityWithW3CHover = requirePressabilityWithW3CHover();
       const observed: Array<boolean> = [];
