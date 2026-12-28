@@ -542,6 +542,21 @@ class FabricMountingManagerInstrumentationTest {
     assertThat(helper.isTagAllocated(surfaceId, 42)).isTrue()
   }
 
+  /**
+   * A view with `display: contents` is always flattened, so no mount takes a preallocated one, and
+   * without the pull model nothing would delete it.
+   */
+  @Test
+  fun native_drainPreallocationQueue_skipsViewWithDisplayContents() {
+    val helper = createTestHelper()
+    helper.startSurface(surfaceId)
+    helper.queuePreallocation(surfaceId, 42, displayContents = true)
+
+    helper.drainPreallocationQueue()
+
+    assertThat(helper.isTagAllocated(surfaceId, 42)).isFalse()
+  }
+
   /** Without the pull model, a committed family does not destroy its view. */
   @Test
   fun native_destroyCommittedView_keepsPreallocatedView() {

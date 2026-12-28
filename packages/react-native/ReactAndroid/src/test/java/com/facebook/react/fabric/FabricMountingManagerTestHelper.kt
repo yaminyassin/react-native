@@ -35,7 +35,7 @@ private constructor(fabricUIManager: FabricUIManager) : HybridClassBase() {
 
   external fun preallocateView(surfaceId: Int, tag: Int)
 
-  external fun queuePreallocation(surfaceId: Int, tag: Int)
+  external fun queuePreallocation(surfaceId: Int, tag: Int, displayContents: Boolean = false)
 
   external fun drainPreallocationQueue()
 
