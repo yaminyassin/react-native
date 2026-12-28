@@ -23,6 +23,7 @@ import com.facebook.react.common.ReactConstants
 import com.facebook.react.common.build.ReactBuildConfig
 import com.facebook.react.module.annotations.ReactModule
 import com.facebook.react.modules.common.ModuleDataCleaner
+import com.facebook.react.modules.network.AddressFallback
 import com.facebook.react.modules.network.CookieHandlerCookieJar
 import com.facebook.react.modules.network.CookieJarContainer
 import com.facebook.react.modules.network.ForwardingCookieHandler
@@ -175,7 +176,7 @@ constructor(
       container.setCookieJar(CookieHandlerCookieJar(handler))
       val builder =
           OkHttpImagePipelineConfigFactory.newBuilder(context.applicationContext, client)
-              .setNetworkFetcher(ReactOkHttpNetworkFetcher(client))
+              .setNetworkFetcher(ReactOkHttpNetworkFetcher(AddressFallback.install(client)))
               .setDownsampleMode(DownsampleMode.AUTO)
               .setRequestListeners(requestListeners)
       inspectorCacheListener?.let { builder.setRequestListener2s(setOf(it)) }
