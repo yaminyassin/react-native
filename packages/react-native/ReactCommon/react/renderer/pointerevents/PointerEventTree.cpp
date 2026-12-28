@@ -108,19 +108,40 @@ bool isFlattened(const std::shared_ptr<const ShadowNode>& node) {
 
 /*
  * Whether a point is in a rectangle. The right and the bottom edge are not a
- * part of it, like on every platform.
+ * part of it, like on every platform. Leaves only a part of `area` around the
+ * point where the answer is the same.
  */
-bool isInside(const Rect& rect, Point point) {
-  return point.x >= rect.getMinX() && point.x < rect.getMaxX() &&
-      point.y >= rect.getMinY() && point.y < rect.getMaxY();
+bool isInside(const Rect& rect, Point point, PointerArea& area) {
+  auto start = rect.origin;
+  auto end = start + Point{.x = rect.size.width, .y = rect.size.height};
+  if (point.x < start.x) {
+    area.end.x = std::min(area.end.x, start.x);
+  } else if (point.x >= end.x) {
+    area.start.x = std::max(area.start.x, end.x);
+  } else if (point.y < start.y) {
+    area.end.y = std::min(area.end.y, start.y);
+  } else if (point.y >= end.y) {
+    area.start.y = std::max(area.start.y, end.y);
+  } else {
+    area.start = {
+        .x = std::max(area.start.x, start.x),
+        .y = std::max(area.start.y, start.y)};
+    area.end = {
+        .x = std::min(area.end.x, end.x), .y = std::min(area.end.y, end.y)};
+    return true;
+  }
+  return false;
 }
 
 /*
  * The deepest flattened descendant under a point. `origin` is where the content
  * of `parent` begins.
  */
-std::shared_ptr<const ShadowNodeFamily>
-findFlattenedNode(const ShadowNode& parent, Point origin, Point point) {
+std::shared_ptr<const ShadowNodeFamily> findFlattenedNode(
+    const ShadowNode& parent,
+    Point origin,
+    Point point,
+    PointerArea& area) {
   const auto& children = parent.getChildren();
   // The last child is on top.
   for (auto child = children.rbegin(); child != children.rend(); child++) {
@@ -130,14 +151,14 @@ findFlattenedNode(const ShadowNode& parent, Point origin, Point point) {
     const auto& node = static_cast<const LayoutableShadowNode&>(**child);
     auto layoutMetrics = node.getLayoutMetrics();
     layoutMetrics.frame.origin += origin;
-    if (!isInside(layoutMetrics.getOverflowInsetFrame(), point)) {
+    if (!isInside(layoutMetrics.getOverflowInsetFrame(), point, area)) {
       continue;
     }
     if (auto result =
-            findFlattenedNode(node, layoutMetrics.frame.origin, point)) {
+            findFlattenedNode(node, layoutMetrics.frame.origin, point, area)) {
       return result;
     }
-    if (node.canBeTouchTarget() && isInside(layoutMetrics.frame, point)) {
+    if (node.canBeTouchTarget() && isInside(layoutMetrics.frame, point, area)) {
       return node.getFamilyShared();
     }
   }
@@ -180,29 +201,31 @@ Point getOffsetPoint(
   return result;
 }
 
-std::shared_ptr<const ShadowNodeFamily> findDeepestNode(
+DeepestNode findDeepestNode(
     const UIManager& uiManager,
     const std::shared_ptr<const ShadowNodeFamily>& platformNode,
     Point point) {
+  auto result = DeepestNode{.node = platformNode};
   auto path = getNodePath(uiManager, *platformNode);
   if (path.root == nullptr) {
-    return platformNode;
+    return result;
   }
   const auto& node =
       path.ancestors.empty() ? *path.root : getChild(path.ancestors.back());
   if (&node.getFamily() != platformNode.get() ||
       !node.getTraits().check(Trait::ViewKind)) {
     // It was removed, or is a text in a text.
-    return platformNode;
+    return result;
   }
   const auto& view = static_cast<const LayoutableShadowNode&>(node);
   if (view.canChildrenBeTouchTarget()) {
     auto origin = view.getContentOriginOffset(/* includeTransform */ false);
-    if (auto flattenedNode = findFlattenedNode(view, origin, point)) {
-      return flattenedNode;
+    if (auto flattenedNode =
+            findFlattenedNode(view, origin, point, result.area)) {
+      result.node = std::move(flattenedNode);
     }
   }
-  return platformNode;
+  return result;
 }
 
 std::vector<PressedNode> getPressedNodes(

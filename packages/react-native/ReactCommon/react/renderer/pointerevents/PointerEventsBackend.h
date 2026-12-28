@@ -131,10 +131,13 @@ class PointerEventsBackend final : public UIManagerCommitHook {
       const std::vector<const LayoutableShadowNode *> &affectedLayoutableNodes) noexcept override;
 
  private:
+  struct DeepestTarget;
+  struct MoveListeners;
   struct Pointer;
   struct Press;
   struct WaitingStep;
 
+  PointerTarget findDeepestTarget(const UIManager &uiManager, const PointerTarget &platformTarget, Point point);
   std::shared_ptr<Pointer> findPointer(int pointerId, PointerState Pointer::*state) const;
   std::shared_ptr<Pointer> findOrCreatePointer(const PointerSample &sample);
   std::vector<PointerStep> createSteps(const UIManager &uiManager, Pointer &pointer, PointerSample &&sample);
@@ -142,7 +145,8 @@ class PointerEventsBackend final : public UIManagerCommitHook {
   mergeIntoWaitingStep(const Pointer &pointer, const PointerStep &step, const std::vector<DerivedPointerEvent> &events);
   void updateLatestStates();
   std::optional<WaitingStep> takeWaitingStep(uint64_t lastNumber);
-  bool isHeard(const std::vector<DerivedPointerEvent> &events) const;
+  const MoveListeners &getMoveListeners(const PointerTarget &target);
+  bool isHeard(const std::vector<DerivedPointerEvent> &events);
   bool hasListener(PointerEventType type, const PointerTarget &target) const;
   int countListeningTargets(PointerEventType type, PointerTarget target, bool isOneEnough = false) const;
   W3CPointerEvent createPayload(const UIManager &uiManager, const PointerStep &step, const DerivedPointerEvent &event)
@@ -154,10 +158,16 @@ class PointerEventsBackend final : public UIManagerCommitHook {
   std::atomic<int> maxTouchPoints_{0};
 
   /*
-   * Changes whenever the steps that wait can have other events than before.
+   * Changes whenever the steps that wait can have other events than before, or
+   * something new listens.
    */
   std::atomic<uint64_t> revision_{0};
   std::atomic<uint64_t> globalListeners_{0};
+
+  /*
+   * What a node of the platform had at a point last. Only for the UI thread.
+   */
+  std::unique_ptr<DeepestTarget> lastFound_;
 
   /* Protects everything below. */
   mutable std::mutex mutex_;
@@ -166,6 +176,9 @@ class PointerEventsBackend final : public UIManagerCommitHook {
   uint64_t lastStepNumber_{0};
   uint64_t derivedRevision_{0};
   bool isDispatching_{false};
+
+  /* Of the node that was asked for last. */
+  std::unique_ptr<MoveListeners> moveListeners_;
 
   /* Of all primary pointers. */
   std::shared_ptr<Press> lastPress_;

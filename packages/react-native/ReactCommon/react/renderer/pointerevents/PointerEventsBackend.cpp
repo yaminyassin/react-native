@@ -60,6 +60,15 @@ struct PointerEventsEntry final : public EventPayload {
   const uint64_t lastNumber;
 };
 
+/*
+ * What is only remembered must not keep a node that was removed.
+ */
+using WeakPointerTarget = std::weak_ptr<PointerTarget::element_type>;
+
+bool isSame(const WeakPointerTarget& lhs, const PointerTarget& rhs) {
+  return !lhs.owner_before(rhs) && !rhs.owner_before(lhs);
+}
+
 bool isMouse(const W3CPointerEvent& event) {
   return event.pointerType == "mouse";
 }
@@ -228,6 +237,30 @@ struct PointerEventsBackend::Pointer {
 };
 
 /*
+ * The deepest node at a point of a node that a platform found.
+ */
+struct PointerEventsBackend::DeepestTarget {
+  WeakPointerTarget platformTarget;
+  WeakPointerTarget node;
+  PointerArea area;
+
+  /* The value of `revision_` that this is true for. */
+  uint64_t revision{0};
+};
+
+/*
+ * Whether something in JavaScript listens to the moves of a node.
+ */
+struct PointerEventsBackend::MoveListeners {
+  WeakPointerTarget target;
+  bool hasMove{false};
+  bool hasRawUpdate{false};
+
+  /* The value of `revision_` that this is true for. */
+  uint64_t revision{0};
+};
+
+/*
  * A step that JavaScript has not heard yet.
  */
 struct PointerEventsBackend::WaitingStep {
@@ -245,7 +278,9 @@ PointerEventsBackend::PointerEventsBackend(
     std::weak_ptr<EventLogger> eventLogger)
     : uiManager_(std::move(uiManager)),
       eventDispatcher_(std::move(eventDispatcher)),
-      eventLogger_(std::move(eventLogger)) {}
+      eventLogger_(std::move(eventLogger)),
+      lastFound_(std::make_unique<DeepestTarget>()),
+      moveListeners_(std::make_unique<MoveListeners>()) {}
 
 PointerEventsBackend::~PointerEventsBackend() noexcept = default;
 
@@ -261,7 +296,7 @@ void PointerEventsBackend::handleSample(PointerSample&& sample) {
     sample.isTargetKnown = false;
   } else if (sample.target != nullptr) {
     sample.target =
-        findDeepestNode(*uiManager, sample.target, sample.targetPoint);
+        findDeepestTarget(*uiManager, sample.target, sample.targetPoint);
   }
   auto steps = std::vector<PointerStep>{};
   auto nativeEvents =
@@ -285,7 +320,7 @@ void PointerEventsBackend::handleSample(PointerSample&& sample) {
         // Native listeners hear of every move at once. They only get this event
         // too when something listens to it, like an `Animated.event`.
         if (event.type != PointerEventType::RawUpdate ||
-            hasListener(event.type, event.target)) {
+            getMoveListeners(event.target).hasRawUpdate) {
           nativeEvents.emplace_back(&step, std::move(event));
         }
       }
@@ -350,7 +385,33 @@ bool PointerEventsBackend::needsTarget(int pointerId, int buttons) {
   return pointer == nullptr || pointer->heard.buttons != buttons ||
       !isPointerTargetConnected(pointer->heard.pendingCapture) ||
       // Its handlers come between the arrival of a sample and the move.
-      hasListener(PointerEventType::RawUpdate, pointer->heard.pendingCapture);
+      getMoveListeners(pointer->heard.pendingCapture).hasRawUpdate;
+}
+
+/*
+ * Pointers move much more often than views change, and mostly in one node. So
+ * most samples do not have to look at the tree.
+ */
+PointerTarget PointerEventsBackend::findDeepestTarget(
+    const UIManager& uiManager,
+    const PointerTarget& platformTarget,
+    Point point) {
+  auto revision = revision_.load();
+  const auto& area = lastFound_->area;
+  if (isSame(lastFound_->platformTarget, platformTarget) &&
+      lastFound_->revision == revision && point.x > area.start.x &&
+      point.y > area.start.y && point.x < area.end.x && point.y < area.end.y) {
+    if (auto node = lastFound_->node.lock()) {
+      return node;
+    }
+  }
+  auto deepest = findDeepestNode(uiManager, platformTarget, point);
+  *lastFound_ = {
+      .platformTarget = platformTarget,
+      .node = deepest.node,
+      .area = deepest.area,
+      .revision = revision};
+  return deepest.node;
 }
 
 std::shared_ptr<PointerEventsBackend::Pointer>
@@ -740,7 +801,7 @@ PointerEventsBackend::takeWaitingStep(uint64_t lastNumber) {
   auto rawUpdate = std::ranges::find(
       waiting.events, PointerEventType::RawUpdate, &DerivedPointerEvent::type);
   if (rawUpdate != waiting.events.end() &&
-      hasListener(PointerEventType::RawUpdate, rawUpdate->target)) {
+      getMoveListeners(rawUpdate->target).hasRawUpdate) {
     auto& rest = waitingSteps_.emplace_front(waiting);
     rest.step.hasRawUpdate = false;
     waiting.events.erase(std::next(rawUpdate), waiting.events.end());
@@ -804,6 +865,7 @@ void PointerEventsBackend::addEventListener(
       } else {
         globalListeners_ |= description.listeners;
       }
+      revision_++;
     }
   }
 }
@@ -817,12 +879,33 @@ void PointerEventsBackend::shadowTreeDidCommit(
 }
 
 /*
+ * Pointers move so often, and mostly in one node, that the last answer is kept.
+ */
+const PointerEventsBackend::MoveListeners&
+PointerEventsBackend::getMoveListeners(const PointerTarget& target) {
+  auto revision = revision_.load();
+  if (!isSame(moveListeners_->target, target) ||
+      moveListeners_->revision != revision) {
+    *moveListeners_ = {
+        .target = target,
+        .hasMove = hasListener(PointerEventType::Move, target),
+        .hasRawUpdate = hasListener(PointerEventType::RawUpdate, target),
+        .revision = revision};
+  }
+  return *moveListeners_;
+}
+
+/*
  * Whether something in JavaScript listens to one of these events.
  */
 bool PointerEventsBackend::isHeard(
-    const std::vector<DerivedPointerEvent>& events) const {
+    const std::vector<DerivedPointerEvent>& events) {
   return std::ranges::any_of(events, [&](const auto& event) {
-    return hasListener(event.type, event.target);
+    if (!isMove(event.type)) {
+      return hasListener(event.type, event.target);
+    }
+    const auto& listeners = getMoveListeners(event.target);
+    return listeners.hasMove || listeners.hasRawUpdate;
   });
 }
 
