@@ -61,12 +61,14 @@ export default function createAnimatedPropsHook(
     const rootTag = useContext(RootTagContext);
 
     const node = useAnimatedPropsMemo(
-      () =>
+      prevNode =>
         new AnimatedProps(
           props,
-          () => onUpdateRef.current?.(),
+          createUpdateCallback(onUpdateRef),
           allowlist,
           rootTag,
+          null,
+          prevNode,
         ),
       props,
     );
@@ -216,6 +218,16 @@ export default function createAnimatedPropsHook(
 
     return [reduceAnimatedProps<TProps>(node, props), refEffect];
   };
+}
+
+/**
+ * In development, functions keep their whole scope alive. This is not inlined
+ * above because then each node would keep the previous one alive, and so on.
+ */
+function createUpdateCallback(
+  onUpdateRef: Readonly<{current: UpdateCallback | null}>,
+): UpdateCallback {
+  return () => onUpdateRef.current?.();
 }
 
 function reduceAnimatedProps<TProps>(

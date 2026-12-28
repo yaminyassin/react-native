@@ -48,7 +48,7 @@ type $ReadOnlyCompositeKeyComponent =
   | Readonly<{[key: string]: $ReadOnlyCompositeKeyComponent}>;
 
 type AnimatedPropsMemoHook = (
-  v0: () => AnimatedProps,
+  v0: (prevNode: ?AnimatedProps) => AnimatedProps,
   props: Readonly<{[key: string]: unknown}>,
 ) => AnimatedProps;
 
@@ -61,7 +61,7 @@ export function createAnimatedPropsMemoHook(
   allowlist: ?AnimatedPropsAllowlist,
 ): AnimatedPropsMemoHook {
   return function useAnimatedPropsMemo(
-    create: () => AnimatedProps,
+    create: (prevNode: ?AnimatedProps) => AnimatedProps,
     props: Readonly<{[key: string]: unknown}>,
   ): AnimatedProps {
     const compositeKey = useMemo(
@@ -80,7 +80,7 @@ export function createAnimatedPropsMemoHook(
         ? prev
         : {
             compositeKey,
-            node: create(),
+            node: create(prev?.node),
           };
 
     useInsertionEffect(() => {

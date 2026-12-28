@@ -39,6 +39,7 @@ type TargetViewInstance = React.ElementRef<React.ElementType>;
 function createAnimatedProps(
   inputProps: {[key: string]: unknown},
   allowlist: ?AnimatedPropsAllowlist,
+  prevProps: ?Readonly<{[key: string]: unknown}>,
 ): [
   ReadonlyArray<string>,
   ReadonlyArray<AnimatedNode>,
@@ -69,7 +70,9 @@ function createAnimatedProps(
         }
       } else if (value instanceof AnimatedNode) {
         node = value;
-      } else {
+      } else if (prevProps == null || prevProps[key] !== value) {
+        // Otherwise, this value was already searched and has no `AnimatedNode`
+        // values. It can be very large, e.g. the `data` prop of a list.
         node = AnimatedObject.from(value);
       }
       if (node == null) {
@@ -113,9 +116,14 @@ export default class AnimatedProps extends AnimatedNode {
     allowlist?: ?AnimatedPropsAllowlist,
     rootTag?: RootTag,
     config?: ?AnimatedNodeConfig,
+    prev?: ?AnimatedProps,
   ) {
     super(config);
-    const [nodeKeys, nodes, props] = createAnimatedProps(inputProps, allowlist);
+    const [nodeKeys, nodes, props] = createAnimatedProps(
+      inputProps,
+      allowlist,
+      prev?._props,
+    );
     this._nodeKeys = nodeKeys;
     this._nodes = nodes;
     this._props = props;
