@@ -14,10 +14,16 @@ import android.net.Uri
 import com.facebook.imagepipeline.backends.okhttp3.OkHttpNetworkFetcher
 import com.facebook.imagepipeline.producers.NetworkFetcher
 import com.facebook.imagepipeline.producers.ProducerContext
+import java.time.Duration
 import java.util.concurrent.ExecutorService
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.Before
 import org.junit.Test
@@ -25,12 +31,14 @@ import org.junit.runner.RunWith
 import org.mockito.kotlin.KArgumentCaptor
 import org.mockito.kotlin.any
 import org.mockito.kotlin.argumentCaptor
+import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.spy
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.shadows.ShadowSystemClock
 
 @RunWith(RobolectricTestRunner::class)
 class ReactOkHttpNetworkFetcherTest {
@@ -62,6 +70,37 @@ class ReactOkHttpNetworkFetcherTest {
     whenever(fetchState.context).thenReturn(producerContext)
 
     requestArgumentCaptor = argumentCaptor()
+  }
+
+  @Test
+  fun testUsesNewConnectionsWhenAnImageGetsNoAnswer() {
+    whenever(imageRequest.cacheControl).thenReturn(ImageCacheControl.DEFAULT)
+    val call = mock<Call>()
+    whenever(call.enqueue(any())).thenAnswer {
+      it.getArgument<Callback>(0).onResponse(call, networkResponse())
+    }
+    doReturn(call, mock<Call>()).whenever(httpClient).newCall(any())
+
+    fetcher.fetch(fetchState, callback)
+    verify(callback).onResponse(any(), any())
+    fetcher.fetch(fetchState, callback)
+    ShadowSystemClock.advanceBy(Duration.ofSeconds(5))
+    ReactOkHttpNetworkFetcher(httpClient).fetch(fetchState, callback)
+
+    // The third image has been requested through a client with other connections.
+    verify(httpClient, times(2)).newCall(any())
+  }
+
+  private fun networkResponse(): Response {
+    val response =
+        Response.Builder()
+            .request(Request.Builder().url("https://www.facebook.com").build())
+            .protocol(Protocol.HTTP_2)
+            .code(200)
+            .message("OK")
+    response.networkResponse(response.build())
+    @Suppress("DEPRECATION")
+    return response.body(ResponseBody.create(null, "image")).build()
   }
 
   @Test

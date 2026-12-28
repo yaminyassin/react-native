@@ -22,14 +22,24 @@ import com.facebook.testutils.shadows.ShadowInspectorNetworkReporter
 import com.facebook.testutils.shadows.ShadowSoLoader
 import java.io.IOException
 import java.io.InputStream
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
 import java.nio.charset.StandardCharsets
+import java.time.Duration
 import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.Headers
 import okhttp3.MediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.RequestBody
+import okhttp3.Response
+import okhttp3.ResponseBody
 import okio.Buffer
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.After
@@ -40,17 +50,20 @@ import org.mockito.MockedStatic
 import org.mockito.Mockito.RETURNS_MOCKS
 import org.mockito.Mockito.mockConstruction
 import org.mockito.Mockito.mockStatic
+import org.mockito.Mockito.timeout
 import org.mockito.kotlin.KArgumentCaptor
 import org.mockito.kotlin.any
 import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
 import org.mockito.kotlin.times
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import org.mockito.kotlin.withSettings
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowSystemClock
 
 /** Tests [NetworkingModule] */
 @Config(
@@ -71,6 +84,8 @@ class NetworkingModuleTest {
   fun setUp() {
     httpClient = mock()
     whenever(httpClient.cookieJar()).thenReturn(mock<CookieJarContainer>())
+    whenever(httpClient.connectionPool()).thenReturn(ConnectionPool())
+    whenever(httpClient.dispatcher()).thenReturn(Dispatcher())
     whenever(httpClient.newCall(any())).thenReturn(mock())
 
     val clientBuilder = mock<OkHttpClient.Builder>()
@@ -121,6 +136,124 @@ class NetworkingModuleTest {
       assertThat(firstValue.headers().size()).isEqualTo(1)
       assertThat(firstValue.method()).isEqualTo("GET")
     }
+  }
+
+  @Test
+  fun testUsesNewConnectionsWhenARequestGetsNoAnswer() {
+    sendGetRequest { call -> onResponse(call, response(isFromNetwork = true)) }
+    sendGetRequest()
+    ShadowSystemClock.advanceBy(Duration.ofSeconds(5))
+    val refreshedClient = mock<OkHttpClient>()
+    whenever(refreshedClient.newCall(any())).thenReturn(mock())
+    val refreshedClientBuilder = mock<OkHttpClient.Builder>()
+    whenever(refreshedClientBuilder.dispatcher(any())).thenReturn(refreshedClientBuilder)
+    whenever(refreshedClientBuilder.build()).thenReturn(refreshedClient)
+    whenever(httpClient.newBuilder().proxyAuthenticator(any())).thenReturn(refreshedClientBuilder)
+    sendGetRequest()
+
+    verify(httpClient, times(2)).newCall(any())
+    verify(refreshedClient).newCall(any())
+  }
+
+  @Test
+  fun testAbortsARequestThatUsesANewConnection() {
+    networkingModule = NetworkingModule(context, "", OkHttpClient(), null)
+    val server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
+    val url = "http://127.0.0.1:${server.localPort}/"
+    sendGetRequest(url, requestId = 1.0)
+    val connection = server.accept()
+    connection.readRequest()
+    connection.getOutputStream().write("HTTP/1.1 204 No Content\r\n\r\n".toByteArray())
+    verify(context, timeout(10_000)).emitDeviceEvent(eq("didCompleteNetworkResponse"), any())
+    sendGetRequest(url, requestId = 2.0)
+    connection.readRequest()
+    ShadowSystemClock.advanceBy(Duration.ofSeconds(5))
+    sendGetRequest(url, requestId = 3.0)
+    val newConnection = server.accept()
+    newConnection.readRequest()
+
+    networkingModule.abortRequest(3.0)
+
+    newConnection.soTimeout = 10_000
+    assertThat(newConnection.getInputStream().read()).isEqualTo(-1)
+    server.close()
+  }
+
+  private fun Socket.readRequest() {
+    val input = getInputStream()
+    var request = ""
+    while (!request.endsWith("\r\n\r\n")) {
+      request += input.read().toChar()
+    }
+  }
+
+  @Test
+  fun testKeepsConnectionsWhenOtherRequestsGetAnswers() {
+    sendGetRequest()
+    ShadowSystemClock.advanceBy(Duration.ofSeconds(4))
+    sendGetRequest { call -> onResponse(call, response(isFromNetwork = true)) }
+    ShadowSystemClock.advanceBy(Duration.ofSeconds(4))
+    sendGetRequest()
+
+    verify(httpClient.newBuilder(), never()).proxyAuthenticator(any())
+  }
+
+  @Test
+  fun testUsesNewConnectionsWhenOtherAnswersComeFromTheCache() {
+    sendGetRequest { call -> onResponse(call, response(isFromNetwork = true)) }
+    sendGetRequest()
+    ShadowSystemClock.advanceBy(Duration.ofSeconds(4))
+    sendGetRequest { call -> onResponse(call, response(isFromNetwork = false)) }
+    ShadowSystemClock.advanceBy(Duration.ofSeconds(4))
+    sendGetRequest()
+
+    verify(httpClient.newBuilder()).proxyAuthenticator(any())
+  }
+
+  @Test
+  fun testKeepsConnectionsWhenARequestFailsEarly() {
+    sendGetRequest { call -> onResponse(call, response(isFromNetwork = true)) }
+    sendGetRequest { call -> onFailure(call, IOException("Canceled")) }
+    ShadowSystemClock.advanceBy(Duration.ofSeconds(5))
+    sendGetRequest()
+
+    verify(httpClient.newBuilder(), never()).proxyAuthenticator(any())
+  }
+
+  private fun response(isFromNetwork: Boolean): Response {
+    val response =
+        Response.Builder()
+            .request(Request.Builder().url("http://somedomain/foo").build())
+            .protocol(Protocol.HTTP_2)
+            .code(200)
+            .message("OK")
+    if (isFromNetwork) {
+      response.networkResponse(response.build())
+    }
+    @Suppress("DEPRECATION")
+    return response.body(ResponseBody.create(null, "body")).build()
+  }
+
+  private fun sendGetRequest(finish: Callback.(Call) -> Unit = {}) {
+    val call = mock<Call>()
+    whenever(call.enqueue(any())).thenAnswer { it.getArgument<Callback>(0).finish(call) }
+    whenever(httpClient.newCall(any())).thenReturn(call)
+    whenever(httpClient.proxyAuthenticator()).thenReturn(mock())
+    sendGetRequest("http://somedomain/foo", requestId = 0.0)
+  }
+
+  private fun sendGetRequest(url: String, requestId: Double) {
+    networkingModule.sendRequest(
+        "GET",
+        url,
+        requestId,
+        JavaOnlyArray.of(), /* headers */
+        null, /* body */
+        "text", /* responseType */
+        false, /* useIncrementalUpdates*/
+        0.0, /* timeout */
+        false, /* withCredentials */
+    )
   }
 
   @Test
