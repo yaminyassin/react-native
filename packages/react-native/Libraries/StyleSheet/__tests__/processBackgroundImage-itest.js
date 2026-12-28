@@ -10,6 +10,7 @@
 
 import '@react-native/fantom/src/setUpDefaultReactNativeEnvironment';
 
+import type {ColorValue} from '../StyleSheet';
 import type {
   BackgroundImageValue,
   RadialGradientPosition,
@@ -1712,4 +1713,112 @@ describe('processBackgroundImage', () => {
       expect(processBackgroundImage(backgroundImage)).toEqual([]);
     });
   }
+
+  describe('repeated strings', () => {
+    const gradient = (degrees: number) =>
+      `linear-gradient(${degrees}deg, red, blue)`;
+
+    for (const [name, backgroundImage, expected] of [
+      [
+        'gradients and urls',
+        'linear-gradient(90deg, red, rgba(0, 0, 255, 0.5) 20%), url(a.png)',
+        [
+          {
+            type: 'linear-gradient',
+            direction: {type: 'angle', value: 90},
+            colorStops: [
+              {color: processColor('red'), position: null},
+              {color: processColor('rgba(0, 0, 255, 0.5)'), position: '20%'},
+            ],
+          },
+          {type: 'url', uri: 'a.png'},
+        ],
+      ],
+      ['an invalid gradient', 'linear-gradient(90deg, red)', []],
+      ['an empty string', '', []],
+    ]) {
+      it(`should parse ${name} once`, () => {
+        const result = processBackgroundImage(backgroundImage);
+        expect(result).toEqual(expected);
+        expect(processBackgroundImage(backgroundImage)).toBe(result);
+        expect(result).toEqual(expected);
+      });
+    }
+
+    it('should not mix up strings', () => {
+      const angles = [10, 20, 30, 20, 10];
+      expect(
+        angles.map(degrees => processBackgroundImage(gradient(degrees))),
+      ).toEqual(
+        angles.map(degrees => [
+          {
+            type: 'linear-gradient',
+            direction: {type: 'angle', value: degrees},
+            colorStops: [
+              {color: processColor('red'), position: null},
+              {color: processColor('blue'), position: null},
+            ],
+          },
+        ]),
+      );
+      // Case matters in a url.
+      expect(processBackgroundImage('url(b.png)')).toEqual([
+        {type: 'url', uri: 'b.png'},
+      ]);
+      expect(processBackgroundImage('url(B.png)')).toEqual([
+        {type: 'url', uri: 'B.png'},
+      ]);
+    });
+
+    it('should keep at most 256 strings', () => {
+      const results = [];
+      for (let i = 0; i <= 256; i++) {
+        results.push(processBackgroundImage(gradient(1000 + i)));
+      }
+      expect(processBackgroundImage(gradient(1256))).toBe(results[256]);
+      const parsedAgain = processBackgroundImage(gradient(1000));
+      expect(parsedAgain).not.toBe(results[0]);
+      expect(parsedAgain).toEqual(results[0]);
+    });
+
+    it('should not keep long strings', () => {
+      const uri = `data:image/png;base64,${'a'.repeat(2000)}`;
+      const result = processBackgroundImage(`url("${uri}")`);
+      expect(result).toEqual([{type: 'url', uri}]);
+      expect(processBackgroundImage(`url("${uri}")`)).not.toBe(result);
+    });
+
+    it('should process an array again after it changed', () => {
+      const colorStops: Array<{
+        color: ColorValue,
+        positions?: ReadonlyArray<string>,
+      }> = [{color: 'red'}, {color: 'blue'}];
+      const input: ReadonlyArray<BackgroundImageValue> = [
+        {type: 'linear-gradient', colorStops},
+      ];
+      const colors = () => {
+        const layer = processBackgroundImage(input)[0];
+        return layer.type === 'linear-gradient'
+          ? layer.colorStops.map(({color}) => color)
+          : null;
+      };
+      expect(colors()).toEqual([processColor('red'), processColor('blue')]);
+      colorStops[1] = {color: 'green'};
+      expect(colors()).toEqual([processColor('red'), processColor('green')]);
+    });
+
+    it('should not let one user change the result of the others', () => {
+      const layer = processBackgroundImage(gradient(40))[0];
+      if (layer.type !== 'linear-gradient') {
+        throw new Error(`Expected a linear-gradient, got ${layer.type}`);
+      }
+      expect(() => {
+        layer.direction = {type: 'angle', value: 50};
+      }).toThrow();
+      expect(() => {
+        // $FlowExpectedError[cannot-write]
+        layer.colorStops[0].color = 0;
+      }).toThrow();
+    });
+  });
 });
