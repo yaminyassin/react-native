@@ -8,6 +8,7 @@
 #include "NativePerformance.h"
 
 #include <memory>
+#include <optional>
 #include <unordered_map>
 #include <variant>
 
@@ -43,10 +44,38 @@ constexpr HighResDuration DEFAULT_EVENT_DURATION_THRESHOLD =
     HighResDuration::fromMilliseconds(104);
 
 class PerformanceObserverWrapper : public jsi::NativeState {
+  using Callback = AsyncCallback<>;
+  const std::shared_ptr<std::optional<Callback>> activeCallback_ =
+      std::make_shared<std::optional<Callback>>();
+
  public:
-  explicit PerformanceObserverWrapper(
-      const std::shared_ptr<PerformanceObserver> observer)
-      : observer(observer) {}
+  explicit PerformanceObserverWrapper(PerformanceObserverRegistry& registry)
+      : observer(
+            PerformanceObserver::create(registry, [active = activeCallback_]() {
+              // We schedule a separate task for each observer rather than one
+              // task for all observer callbacks as specified by the web API.
+              if (active->has_value()) {
+                active->value().callWithPriority(
+                    SchedulerPriority::IdlePriority);
+              }
+            })) {}
+
+  void connect(
+      jsi::Runtime& rt,
+      const jsi::Object& handle,
+      const std::shared_ptr<CallInvoker>& jsInvoker) {
+    if (!activeCallback_->has_value()) {
+      activeCallback_->emplace(
+          rt, handle.getPropertyAsFunction(rt, "callback"), jsInvoker);
+    }
+  }
+
+  void disconnect() {
+    // Removing the observer from the registry serializes with scheduling.
+    // Already queued deliveries retain their own copy of the callback.
+    observer->disconnect();
+    activeCallback_->reset();
+  }
 
   const std::shared_ptr<PerformanceObserver> observer;
 };
@@ -111,16 +140,15 @@ bool isAvailableFromTimeline(PerformanceEntryType entryType) {
       entryType == PerformanceEntryType::MEASURE;
 }
 
-std::shared_ptr<PerformanceObserver> tryGetObserver(
+std::shared_ptr<PerformanceObserverWrapper> tryGetObserverWrapper(
     jsi::Runtime& rt,
     jsi::Object& observerObj) {
   if (!observerObj.hasNativeState(rt)) {
     return nullptr;
   }
 
-  auto observerWrapper = std::dynamic_pointer_cast<PerformanceObserverWrapper>(
+  return std::dynamic_pointer_cast<PerformanceObserverWrapper>(
       observerObj.getNativeState(rt));
-  return observerWrapper ? observerWrapper->observer : nullptr;
 }
 
 PerformanceEntryReporter::UserTimingDetailProvider getDetailProviderFromEntry(
@@ -304,43 +332,36 @@ NativePerformance::getReactNativeStartupTiming(jsi::Runtime& /*rt*/) {
 jsi::Object NativePerformance::createObserver(
     jsi::Runtime& rt,
     NativePerformancePerformanceObserverCallback callback) {
-  // The way we dispatch performance observer callbacks is a bit different from
-  // the spec. The specification requires us to queue a single task that
-  // dispatches observer callbacks. Instead, we are queuing all callbacks as
-  // separate tasks in the scheduler.
-  PerformanceObserverCallback cb = [callback = std::move(callback)]() {
-    callback.callWithPriority(SchedulerPriority::IdlePriority);
-  };
-
+  // The JS callback closes over this handle. Keep that cycle entirely in
+  // JS while disconnected so the garbage collector can reclaim it.
+  auto observerObj = jsi::Object::create(rt, jsi::Value::null());
+  observerObj.setProperty(rt, "callback", std::move(callback));
   auto& registry =
       PerformanceEntryReporter::getInstance()->getObserverRegistry();
-
-  auto observer = PerformanceObserver::create(registry, std::move(cb));
-  auto observerWrapper = std::make_shared<PerformanceObserverWrapper>(observer);
-  jsi::Object observerObj{rt};
-  observerObj.setNativeState(rt, observerWrapper);
+  observerObj.setNativeState(
+      rt, std::make_shared<PerformanceObserverWrapper>(registry));
   return observerObj;
 }
 
 double NativePerformance::getDroppedEntriesCount(
     jsi::Runtime& rt,
     jsi::Object observerObj) {
-  auto observer = tryGetObserver(rt, observerObj);
+  auto observerWrapper = tryGetObserverWrapper(rt, observerObj);
 
-  if (!observer) {
+  if (!observerWrapper) {
     return 0;
   }
 
-  return observer->getDroppedEntriesCount();
+  return observerWrapper->observer->getDroppedEntriesCount();
 }
 
 void NativePerformance::observe(
     jsi::Runtime& rt,
     jsi::Object observerObj,
     NativePerformancePerformanceObserverObserveOptions options) {
-  auto observer = tryGetObserver(rt, observerObj);
+  auto observerWrapper = tryGetObserverWrapper(rt, observerObj);
 
-  if (!observer) {
+  if (!observerWrapper) {
     return;
   }
 
@@ -356,11 +377,13 @@ void NativePerformance::observe(
       entryTypes.insert(Bridging<PerformanceEntryType>::fromJs(rt, rawType));
     }
 
-    observer->observe(entryTypes);
+    observerWrapper->connect(rt, observerObj, jsInvoker_);
+    observerWrapper->observer->observe(entryTypes);
   } else { // single
     auto buffered = options.buffered.value_or(false);
     if (options.type.has_value()) {
-      observer->observe(
+      observerWrapper->connect(rt, observerObj, jsInvoker_);
+      observerWrapper->observer->observe(
           static_cast<PerformanceEntryType>(options.type.value()),
           {.buffered = buffered, .durationThreshold = durationThreshold});
     }
@@ -368,23 +391,20 @@ void NativePerformance::observe(
 }
 
 void NativePerformance::disconnect(jsi::Runtime& rt, jsi::Object observerObj) {
-  auto observerWrapper = std::dynamic_pointer_cast<PerformanceObserverWrapper>(
-      observerObj.getNativeState(rt));
+  auto observerWrapper = tryGetObserverWrapper(rt, observerObj);
 
   if (!observerWrapper) {
     return;
   }
 
-  auto observer = observerWrapper->observer;
-  observer->disconnect();
+  observerWrapper->disconnect();
 }
 
 std::vector<NativePerformanceEntry> NativePerformance::takeRecords(
     jsi::Runtime& rt,
     jsi::Object observerObj,
     bool sort) {
-  auto observerWrapper = std::dynamic_pointer_cast<PerformanceObserverWrapper>(
-      observerObj.getNativeState(rt));
+  auto observerWrapper = tryGetObserverWrapper(rt, observerObj);
 
   if (!observerWrapper) {
     return {};
