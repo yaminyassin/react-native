@@ -257,6 +257,65 @@ TEST_F(ShadowNodeTest, handleShadowNodeMutation) {
   EXPECT_TRUE(nodeABB_->getSealed());
 }
 
+TEST_F(ShadowNodeTest, ancestorsUseTheRequestedRevision) {
+  using Children = std::vector<std::shared_ptr<const ShadowNode>>;
+  const auto& family = nodeABB_->getFamily();
+  auto branch = nodeAB_->clone(
+      {.children = std::make_shared<Children>(Children{nodeABB_, nodeABA_})});
+  auto moved = nodeA_->clone(
+      {.children = std::make_shared<Children>(Children{branch, nodeAC_})});
+  auto removed = nodeA_->clone(
+      {.children = std::make_shared<Children>(Children{nodeAA_, nodeZ_})});
+
+  auto path = family.getAncestors(*moved);
+  ASSERT_EQ(path.size(), 2);
+  EXPECT_EQ(&path[0].first.get(), moved.get());
+  EXPECT_EQ(path[0].second, 0);
+  EXPECT_EQ(&path[1].first.get(), moved->getChildren()[0].get());
+  EXPECT_EQ(path[1].second, 0);
+  EXPECT_TRUE(family.getAncestors(*removed).empty());
+  EXPECT_TRUE(nodeAB_->getFamily().getAncestors(*removed).empty());
+
+  // Query the older revision after reading both newer ones.
+  auto original = family.getAncestors(*nodeA_);
+  ASSERT_EQ(original.size(), 2);
+  EXPECT_EQ(&original[0].first.get(), nodeA_.get());
+  EXPECT_EQ(original[0].second, 1);
+  EXPECT_EQ(&original[1].first.get(), nodeAB_.get());
+  EXPECT_EQ(original[1].second, 1);
+}
+
+TEST_F(ShadowNodeTest, ancestorsAfterAppendingAndRemovingChildren) {
+  auto appended = nodeA_->clone({});
+  appended->appendChild(nodeZ_);
+  const auto& family = nodeZ_->getFamily();
+  auto path = family.getAncestors(*appended);
+  ASSERT_EQ(path.size(), 1);
+  EXPECT_EQ(path[0].second, 3);
+
+  EXPECT_TRUE(family.getAncestors(*nodeA_).empty());
+  auto shorter = nodeA_->clone(
+      {.children = ShadowNode::emptySharedShadowNodeSharedList()});
+  shorter->appendChild(nodeZ_);
+  path = family.getAncestors(*shorter);
+  ASSERT_EQ(path.size(), 1);
+  EXPECT_EQ(path[0].second, 0);
+}
+
+TEST_F(ShadowNodeTest, ancestorsUseFirstOccurrenceOfFamily) {
+  using Children = std::vector<std::shared_ptr<const ShadowNode>>;
+  auto repeated = nodeA_->clone(
+      {.children =
+           std::make_shared<Children>(Children{nodeAB_->clone({}), nodeAB_})});
+  auto replaced = nodeA_->clone({});
+  replaced->replaceChild(*nodeAA_, nodeAB_->clone({}));
+  for (const auto& parent : {repeated, repeated->clone({}), replaced}) {
+    auto path = nodeAB_->getFamily().getAncestors(*parent);
+    ASSERT_EQ(path.size(), 1);
+    EXPECT_EQ(path[0].second, 0);
+  }
+}
+
 TEST_F(ShadowNodeTest, handleCloneFunction) {
   auto nodeABClone = nodeAB_->clone({});
 
