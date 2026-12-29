@@ -10,7 +10,10 @@
 
 import '@react-native/fantom/src/setUpDefaultReactNativeEnvironment';
 
+import isUnreachable from '../../../../__tests__/utilities/isUnreachable';
 import createEventTargetHierarchyWithDepth from './createEventTargetHierarchyWithDepth';
+import * as Fantom from '@react-native/fantom';
+import nullthrows from 'nullthrows';
 import {
   ReactNativeViewConfigRegistry,
   dispatchNativeEvent,
@@ -199,8 +202,10 @@ describe('EventTarget', () => {
       }).not.toThrow();
 
       expect(() => {
-        eventTarget.addEventListener('custom', () => {}, {
-          signal: abortController.signal,
+        Fantom.runTask(() => {
+          eventTarget.addEventListener('custom', () => {}, {
+            signal: abortController.signal,
+          });
         });
       }).not.toThrow();
 
@@ -877,6 +882,114 @@ describe('EventTarget', () => {
       });
     });
 
+    describe('listener lifetime with a pending signal', () => {
+      it('releases removed listeners and one-shot listeners that already ran', () => {
+        const controller = new AbortController();
+        const target = new EventTarget();
+        let removed;
+        let fired;
+
+        Fantom.runTask(() => {
+          const listener = () => {};
+          const once: {handleEvent: EventHandler} = {handleEvent: () => {}};
+          removed = new WeakRef(listener);
+          fired = new WeakRef(once);
+          target.addEventListener('custom', listener, {
+            signal: controller.signal,
+          });
+          target.addEventListener('custom', once, {
+            signal: controller.signal,
+            once: true,
+            capture: true,
+          });
+          target.removeEventListener('custom', listener);
+          target.dispatchEvent(new Event('custom'));
+        });
+
+        expect(isUnreachable(nullthrows(removed))).toBe(true);
+        expect(isUnreachable(nullthrows(fired))).toBe(true);
+        controller.abort();
+      });
+
+      it('keeps the listener active without keeping its signal alive', () => {
+        const target = new EventTarget();
+        const listener = jest.fn();
+        let weakSignal;
+        let weakOtherListener;
+
+        Fantom.runTask(() => {
+          const {signal} = new AbortController();
+          const otherListener = () => {};
+          signal.addEventListener('abort', otherListener);
+          weakSignal = new WeakRef(signal);
+          weakOtherListener = new WeakRef(otherListener);
+          target.addEventListener('custom', listener, {signal});
+        });
+
+        expect(isUnreachable(nullthrows(weakSignal))).toBe(true);
+        expect(isUnreachable(nullthrows(weakOtherListener))).toBe(true);
+        target.dispatchEvent(new Event('custom'));
+        expect(listener).toHaveBeenCalledTimes(1);
+      });
+
+      it('preserves abort listener order and skips a removed listener in the current dispatch', () => {
+        const controller = new AbortController();
+        const {signal} = controller;
+        const target = new EventTarget();
+        const calls = [];
+
+        Fantom.runTask(() => {
+          target.addEventListener('custom', () => controller.abort(), {
+            once: true,
+          });
+          signal.addEventListener('abort', () => {
+            calls.push('before');
+            target.dispatchEvent(new Event('custom'));
+          });
+          target.addEventListener('custom', () => calls.push('target'), {
+            signal,
+          });
+          signal.addEventListener('abort', () => {
+            calls.push('after');
+            target.dispatchEvent(new Event('custom'));
+          });
+
+          target.dispatchEvent(new Event('custom'));
+        });
+
+        expect(calls).toEqual(['before', 'target', 'after']);
+      });
+
+      it('propagates errors from an overridden signal addEventListener', () => {
+        const {signal} = new AbortController();
+        const target = new EventTarget();
+        Object.defineProperty(signal, 'addEventListener', {
+          value() {
+            throw new Error('registration failed');
+          },
+        });
+
+        expect(() => {
+          target.addEventListener('custom', () => {}, {signal});
+        }).toThrow('registration failed');
+      });
+
+      it('does not read removeEventListener from the signal when removing a listener', () => {
+        const {signal} = new AbortController();
+        const target = new EventTarget();
+        const listener = jest.fn();
+        const remove = jest.fn();
+        Object.defineProperty(signal, 'removeEventListener', {get: remove});
+
+        Fantom.runTask(() => {
+          target.addEventListener('custom', listener, {signal});
+          target.removeEventListener('custom', listener);
+        });
+
+        expect(remove).not.toHaveBeenCalled();
+      });
+    });
+
     describe('events with `signal`', () => {
       it('should remove the listener when the signal is aborted before registration', () => {
         const [node] = createEventTargetHierarchyWithDepth(1);
@@ -915,8 +1028,10 @@ describe('EventTarget', () => {
 
         const abortController = new AbortController();
 
-        node.addEventListener('custom', listener, {
-          signal: abortController.signal,
+        Fantom.runTask(() => {
+          node.addEventListener('custom', listener, {
+            signal: abortController.signal,
+          });
         });
 
         // Dispatch
@@ -1049,8 +1164,10 @@ describe('EventTarget', () => {
 
         const abortController = new AbortController();
 
-        node.addEventListener('custom', listener, {
-          signal: abortController.signal,
+        Fantom.runTask(() => {
+          node.addEventListener('custom', listener, {
+            signal: abortController.signal,
+          });
         });
 
         // Dispatch
@@ -1061,7 +1178,9 @@ describe('EventTarget', () => {
 
         expect(listener).toHaveBeenCalledTimes(1);
 
-        node.removeEventListener('custom', listener);
+        Fantom.runTask(() => {
+          node.removeEventListener('custom', listener);
+        });
 
         node.dispatchEvent(event);
 
