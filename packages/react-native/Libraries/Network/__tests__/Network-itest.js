@@ -11,14 +11,11 @@
 
 import '@react-native/fantom/src/setUpDefaultReactNativeEnvironment';
 
-const BlobImpl = require('../../Blob/Blob').default;
-const BlobManager = require('../../Blob/BlobManager').default;
-const BlobRegistry = require('../../Blob/BlobRegistry');
-const RCTDeviceEventEmitter =
-  require('../../EventEmitter/RCTDeviceEventEmitter').default;
-const RCTNetworking = require('../RCTNetworking').default;
-const XMLHttpRequestImpl = require('../XMLHttpRequest').default;
-
+// `XMLHttpRequest` is set up as a global by the default environment (via
+// `setUpXHR`), so these tests use the public global rather than importing the
+// internal module. Fantom's HTTP client stub does not deliver responses, so
+// they cover the synchronous XMLHttpRequest lifecycle and validation logic
+// rather than response/progress/load/error events.
 describe('XMLHttpRequest', () => {
   it('transitions to OPENED after open()', () => {
     const xhr = new XMLHttpRequest();
@@ -79,19 +76,15 @@ describe('XMLHttpRequest', () => {
     expect(xhr.responseType).toBe('json');
   });
 
-  it('exposes the upload object and fires onreadystatechange when opened', () => {
-    const xhr = new XMLHttpRequest();
-    const onReadyStateChange = jest.fn();
-    xhr.onreadystatechange = onReadyStateChange;
-
-    xhr.open('GET', 'https://example.com');
-
-    // Opening advances readyState to OPENED, firing readystatechange.
-    expect(onReadyStateChange).toHaveBeenCalled();
-    expect(xhr.upload).toBeDefined();
-  });
-
   describe('blob responses', () => {
+    const BlobImpl = require('../../Blob/Blob').default;
+    const BlobManager = require('../../Blob/BlobManager').default;
+    const BlobRegistry = require('../../Blob/BlobRegistry');
+    const RCTDeviceEventEmitter =
+      require('../../EventEmitter/RCTDeviceEventEmitter').default;
+    const RCTNetworking = require('../RCTNetworking').default;
+    const XMLHttpRequestImpl = require('../XMLHttpRequest').default;
+
     const originalProvider = global.__blobCollectorProvider;
     const data = Object.freeze({blobId: 'xhr-blob', offset: 0, size: 12});
     const collector = {};
@@ -125,7 +118,10 @@ describe('XMLHttpRequest', () => {
       // Fantom has no native Blob module or HTTP responses. Send the real
       // networking events and stand in only for the native operations.
       jest.replaceProperty(BlobManager, 'isAvailable', true);
-      jest.spyOn(RCTNetworking, 'sendRequest').mockImplementation(() => {});
+      let nextRequestId = 1;
+      jest.spyOn(RCTNetworking, 'sendRequest').mockImplementation((...args) => {
+        args[8](nextRequestId++);
+      });
       jest.spyOn(RCTNetworking, 'abortRequest').mockImplementation(() => {});
       jest
         .spyOn(BlobManager, 'release')
@@ -135,7 +131,6 @@ describe('XMLHttpRequest', () => {
       xhr.open('GET', 'https://example.com/data');
       xhr.responseType = 'blob';
       xhr.send();
-      xhr.__didCreateRequest(1);
     });
 
     afterEach(() => {
@@ -257,7 +252,6 @@ describe('XMLHttpRequest', () => {
       xhr.open('GET', 'https://example.com/other');
       xhr.responseType = 'blob';
       xhr.send();
-      xhr.__didCreateRequest(2);
       const existing = {};
       receive({...data, __collector: existing}, 2);
       complete(2);
@@ -266,5 +260,17 @@ describe('XMLHttpRequest', () => {
       expect(provider).not.toHaveBeenCalled();
       blob.close();
     });
+  });
+
+  it('exposes the upload object and fires onreadystatechange when opened', () => {
+    const xhr = new XMLHttpRequest();
+    const onReadyStateChange = jest.fn();
+    xhr.onreadystatechange = onReadyStateChange;
+
+    xhr.open('GET', 'https://example.com');
+
+    // Opening advances readyState to OPENED, firing readystatechange.
+    expect(onReadyStateChange).toHaveBeenCalled();
+    expect(xhr.upload).toBeDefined();
   });
 });
