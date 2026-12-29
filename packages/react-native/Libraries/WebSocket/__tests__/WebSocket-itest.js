@@ -10,6 +10,8 @@
 
 import '@react-native/fantom/src/setUpDefaultReactNativeEnvironment';
 
+import type {BlobData} from '../../Blob/BlobTypes';
+
 import {DeviceEventEmitter} from 'react-native';
 
 const WebSocket = require('../WebSocket').default;
@@ -63,5 +65,96 @@ describe('WebSocket', function () {
 
     expect(socket.readyState).toEqual(WebSocket.CLOSING);
     expect(messages).toEqual(['a']);
+  });
+
+  describe('blob messages', () => {
+    const BlobManager = require('../../Blob/BlobManager').default;
+    const BlobRegistry = require('../../Blob/BlobRegistry');
+    const data: BlobData = {blobId: 'socket-blob', offset: 0, size: 12};
+    let socket: WebSocket;
+    let id: number;
+
+    beforeEach(() => {
+      // Fantom receives device events without a native blob store.
+      jest.replaceProperty(BlobManager, 'isAvailable', true);
+      jest
+        .spyOn(BlobManager, 'release')
+        .mockImplementation(BlobRegistry.unregister);
+      socket = new WebSocket('wss://echo.websocket.org');
+      // $FlowFixMe[prop-missing]
+      id = socket._socketId;
+      DeviceEventEmitter.emit('websocketOpen', {id, protocol: ''});
+    });
+
+    afterEach(() => {
+      DeviceEventEmitter.emit('websocketClosed', {id, code: 1000, reason: ''});
+      while (BlobRegistry.has(data.blobId)) {
+        BlobRegistry.unregister(data.blobId);
+      }
+      jest.restoreAllMocks();
+    });
+
+    it('leaves a delivered blob registered after close()', () => {
+      const onMessage = jest.fn();
+      socket.onmessage = onMessage;
+      DeviceEventEmitter.emit('websocketMessage', {id, type: 'blob', data});
+      socket.close();
+
+      expect(onMessage).toHaveBeenCalledTimes(1);
+      expect(BlobManager.release).not.toHaveBeenCalled();
+      expect(BlobRegistry.has(data.blobId)).toBe(1);
+    });
+
+    it('ignores a queued blob for another socket', () => {
+      socket.close();
+      DeviceEventEmitter.emit('websocketMessage', {
+        id: id + 1,
+        type: 'blob',
+        data,
+      });
+      expect(BlobManager.release).not.toHaveBeenCalled();
+    });
+
+    it('preserves a queued blob that another listener already holds', () => {
+      socket.close();
+      const blob = BlobManager.createFromOptions(data);
+      DeviceEventEmitter.emit('websocketMessage', {id, type: 'blob', data});
+
+      expect(BlobManager.release).not.toHaveBeenCalled();
+      expect(BlobRegistry.has(data.blobId)).toBe(1);
+      blob.close();
+    });
+
+    it('ignores a queued blob if the native blob module is unavailable', () => {
+      jest.replaceProperty(BlobManager, 'isAvailable', false);
+      socket.close();
+      DeviceEventEmitter.emit('websocketMessage', {id, type: 'blob', data});
+
+      expect(BlobManager.release).not.toHaveBeenCalled();
+    });
+
+    it('releases a discarded blob after close() without delivering it', () => {
+      const onMessage = jest.fn();
+      const create = jest.spyOn(BlobManager, 'createFromOptions');
+      socket.onmessage = onMessage;
+      socket.close();
+      DeviceEventEmitter.emit('websocketMessage', {
+        id,
+        type: 'text',
+        data: 'a',
+      });
+      DeviceEventEmitter.emit('websocketMessage', {
+        id,
+        type: 'binary',
+        data: 'YQ==',
+      });
+      DeviceEventEmitter.emit('websocketMessage', {id, type: 'blob', data});
+
+      expect(onMessage).not.toHaveBeenCalled();
+      expect(create).not.toHaveBeenCalled();
+      expect(BlobManager.release).toHaveBeenCalledTimes(1);
+      expect(BlobManager.release).toHaveBeenCalledWith(data.blobId);
+      expect(BlobRegistry.has(data.blobId)).toBe(false);
+    });
   });
 });
