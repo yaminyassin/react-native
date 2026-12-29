@@ -159,6 +159,47 @@ class ReactTextViewAccessibilityDelegateTest {
   }
 
   @Test
+  fun `inline links keep sorted IDs including ties and skipped spans`() {
+    val text = SpannableString("A code link")
+    text.setSpan(ReactClickableSpan(1), 7, 11, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    text.setSpan(ReactClickableSpan(2), 2, 6, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    text.setSpan(ReactClickableSpan(3), 2, 4, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    text.setSpan(ReactClickableSpan(4), 2, 2, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
+    text.setSpan(ReactClickableSpan(5), 2, 2, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
+
+    val links = ReactTextViewAccessibilityDelegate.AccessibilityLinks(text)
+
+    assertThat(links.size()).isEqualTo(3)
+    assertThat(links.getLinkById(0)?.description).isEqualTo("code")
+    assertThat(links.getLinkById(1)?.description).isEqualTo("co")
+    assertThat(links.getLinkById(2)).isNull()
+    assertThat(links.getLinkById(3)).isNull()
+    assertThat(links.getLinkBySpanPos(7, 11)?.id).isEqualTo(4)
+  }
+
+  @Test
+  fun `sorting inline links reads each start once`() {
+    val text = SpannableString("One two three")
+    text.setSpan(ReactClickableSpan(1), 4, 7, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    text.setSpan(ReactClickableSpan(2), 8, 13, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    text.setSpan(ReactClickableSpan(3), 0, 3, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    val countingText =
+        object : Spanned by text {
+          var reads = 0
+
+          override fun getSpanStart(tag: Any?): Int {
+            reads++
+            return text.getSpanStart(tag)
+          }
+        }
+
+    val links = ReactTextViewAccessibilityDelegate.AccessibilityLinks(countingText)
+
+    assertThat(links.size()).isEqualTo(3)
+    assertThat(countingText.reads).isEqualTo(3)
+  }
+
+  @Test
   fun `inline link keeps its clickable span and link node provider`() {
     val text = styledText("Read the docs")
     text.setSpan(ReactClickableSpan(1), 9, 13, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
