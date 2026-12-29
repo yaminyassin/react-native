@@ -21,6 +21,7 @@ import com.facebook.imagepipeline.core.ImagePipelineFactory
 import com.facebook.imagepipeline.image.CloseableImage
 import com.facebook.imagepipeline.request.ImageRequest
 import com.facebook.imagepipeline.request.ImageRequestBuilder
+import com.facebook.react.bridge.JavaOnlyArray
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactTestHelper
@@ -42,9 +43,12 @@ import org.mockito.kotlin.any
 import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.eq
+import org.mockito.kotlin.inOrder
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.never
+import org.mockito.kotlin.timeout
 import org.mockito.kotlin.verify
+import org.mockito.kotlin.verifyNoMoreInteractions
 import org.mockito.kotlin.whenever
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -78,6 +82,52 @@ class ImageLoaderModuleTest {
   @After
   fun tearDown() {
     mockedHelper.close()
+  }
+
+  @Test
+  fun queryCacheChecksCurrentStatusOnEachCall() {
+    val pipeline = mock<ImagePipeline>()
+    val module = moduleWithPipeline(pipeline)
+    val memory = "https://example.com/avatar?key=a"
+    val disk = "https://example.com/avatar?key=A"
+    val missing = "https://example.com/avatar"
+    val urls = JavaOnlyArray.of(memory, disk, null, missing, "", disk, memory, missing)
+    whenever(pipeline.isInBitmapMemoryCache(memory.toUri())).thenReturn(true)
+    whenever(pipeline.isInDiskCacheSync(disk.toUri())).thenReturn(true)
+
+    assertThat(queryCache(module, JavaOnlyArray.of()).toHashMap()).isEmpty()
+    assertThat(queryCache(module, JavaOnlyArray.of(disk)).toHashMap())
+        .isEqualTo(mapOf(disk to "disk"))
+    assertThat(queryCache(module, urls).toHashMap())
+        .isEqualTo(mapOf(memory to "memory", disk to "disk"))
+
+    whenever(pipeline.isInBitmapMemoryCache(missing.toUri())).thenReturn(true)
+    whenever(pipeline.isInDiskCacheSync(disk.toUri())).thenReturn(false)
+    assertThat(queryCache(module, urls).toHashMap())
+        .isEqualTo(mapOf(memory to "memory", missing to "memory"))
+  }
+
+  @Test
+  fun queryCacheChecksEachDistinctUriOnceInFirstSeenOrder() {
+    val pipeline = mock<ImagePipeline>()
+    val memory = "https://example.com/memory"
+    val disk = "https://example.com/disk"
+    val missing = "https://example.com/missing"
+    whenever(pipeline.isInBitmapMemoryCache(memory.toUri())).thenReturn(true)
+    whenever(pipeline.isInDiskCacheSync(disk.toUri())).thenReturn(true)
+
+    queryCache(
+        moduleWithPipeline(pipeline),
+        JavaOnlyArray.of(memory, missing, null, disk, "", memory, disk, missing),
+    )
+
+    val order = inOrder(pipeline)
+    order.verify(pipeline).isInBitmapMemoryCache(memory.toUri())
+    order.verify(pipeline).isInBitmapMemoryCache(missing.toUri())
+    order.verify(pipeline).isInDiskCacheSync(missing.toUri())
+    order.verify(pipeline).isInBitmapMemoryCache(disk.toUri())
+    order.verify(pipeline).isInDiskCacheSync(disk.toUri())
+    verifyNoMoreInteractions(pipeline)
   }
 
   @Test
@@ -386,6 +436,14 @@ class ImageLoaderModuleTest {
   fun testDefaultPipelineThrowsWhenImagePipelineFactoryNotInitialized() {
     ImagePipelineFactory.shutDown()
     imageLoaderModule.prefetchImage("https://example.com/uninitialized.png", 2.0, SimplePromise())
+  }
+
+  private fun queryCache(module: ImageLoaderModule, urls: JavaOnlyArray): ReadableMap {
+    val promise = mock<Promise>()
+    val result = argumentCaptor<ReadableMap>()
+    module.queryCache(urls, promise)
+    verify(promise, timeout(5000)).resolve(result.capture())
+    return result.firstValue
   }
 
   private fun moduleWithPipeline(pipeline: ImagePipeline): ImageLoaderModule =
