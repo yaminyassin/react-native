@@ -20,6 +20,7 @@ import com.facebook.testutils.shadows.ShadowInspectorNetworkReporter
 import com.facebook.testutils.shadows.ShadowSoLoader
 import java.io.ByteArrayInputStream
 import java.net.SocketTimeoutException
+import okhttp3.Headers
 import okhttp3.MediaType
 import okhttp3.MultipartBody
 import okhttp3.Protocol
@@ -291,6 +292,44 @@ class NetworkEventUtilTest {
     assertThat(args.size()).isEqualTo(2)
     assertThat(args.getInt(0)).isEqualTo(requestId)
     assertThat(args.isNull(1)).isTrue()
+  }
+
+  @Test
+  fun testOkHttpHeadersToMapPreservesOrderAndExactNames() {
+    val headers =
+        Headers.Builder()
+            .add("X-Tag", "")
+            .add("Link", "first")
+            .add("link", "different case")
+            .add("Set-Cookie", "a=1")
+            .add("Link", "first")
+            .add("Link", "second, third")
+            .add("X-Tag", "second")
+            .add("X-Tag", "")
+            .add("Link", "first")
+            .add("Set-Cookie", "b=2")
+            .build()
+
+    val result = NetworkEventUtil.okHttpHeadersToMap(headers)
+
+    assertThat(result.keys).containsExactly("X-Tag", "Link", "link", "Set-Cookie")
+    assertThat(result["Link"]).isEqualTo("first, first, second, third, first")
+    assertThat(result["X-Tag"]).isEqualTo(", second, ")
+    assertThat(result["link"]).isEqualTo("different case")
+    assertThat(result["Set-Cookie"]).isEqualTo("a=1, b=2")
+  }
+
+  @Test
+  fun testOkHttpHeadersToMapJoinsAllRepeatedValues() {
+    val headers = Headers.Builder()
+    val values = (1..500).map { "</image/$it>; rel=preload" }
+    for (value in values) {
+      headers.add("Link", value)
+    }
+
+    val result = NetworkEventUtil.okHttpHeadersToMap(headers.build())
+
+    assertThat(result["Link"]).isEqualTo(values.joinToString(", "))
   }
 
   @Test
