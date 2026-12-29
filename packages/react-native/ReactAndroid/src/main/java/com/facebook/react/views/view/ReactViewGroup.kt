@@ -665,7 +665,7 @@ public open class ReactViewGroup public constructor(context: Context?) :
   private fun updateSubviewClipStatus(
       clippingRect: Rect,
       idx: Int,
-      clippedSoFar: Int,
+      clippedSoFar: Int = -1,
       excludedViewsSet: Set<Int>? = null,
   ) {
     assertOnUiThread()
@@ -700,7 +700,9 @@ public open class ReactViewGroup public constructor(context: Context?) :
       removeViewInLayout(child)
       needUpdateClippingRecursive = true
     } else if ((shouldSkipView || intersects) && isViewClipped(child, idx)) {
-      val adjustedIdx = idx - clippedSoFar
+      // Clipping passes already track this count. A single insert only needs it when attaching.
+      val clipped = if (clippedSoFar == -1) countClippedBefore(idx) else clippedSoFar
+      val adjustedIdx = idx - clipped
       check(adjustedIdx >= 0)
       setViewClipped(child, false)
       addViewInLayout(child, adjustedIdx, defaultLayoutParam, true)
@@ -878,15 +880,8 @@ public open class ReactViewGroup public constructor(context: Context?) :
     // we add view as "clipped" and then run {@link #updateSubviewClipStatus} to conditionally
     // attach it
     val clippingRect = checkNotNull(clippingRect)
-    val allChildren = checkNotNull(allChildren)
     inSubviewClippingLoop = true
-    var clippedSoFar = 0
-    for (i in 0..<index) {
-      if (isViewClipped(allChildren[i], i)) {
-        clippedSoFar++
-      }
-    }
-    updateSubviewClipStatus(clippingRect, index, clippedSoFar)
+    updateSubviewClipStatus(clippingRect, index)
     inSubviewClippingLoop = false
     child.addOnLayoutChangeListener(childrenLayoutChangeListener)
 
@@ -908,6 +903,17 @@ public open class ReactViewGroup public constructor(context: Context?) :
     }
   }
 
+  private fun countClippedBefore(index: Int): Int {
+    val allChildren = checkNotNull(allChildren)
+    var count = 0
+    for (i in 0..<index) {
+      if (isViewClipped(allChildren[i], i)) {
+        count++
+      }
+    }
+    return count
+  }
+
   internal fun removeViewWithSubviewClippingEnabled(view: View) {
     assertOnUiThread()
 
@@ -916,13 +922,7 @@ public open class ReactViewGroup public constructor(context: Context?) :
     view.removeOnLayoutChangeListener(childrenLayoutChangeListener)
     val index = indexOfChildInAllChildren(view)
     if (!isViewClipped(allChildren[index], index)) {
-      var clippedSoFar = 0
-      for (i in 0..<index) {
-        if (isViewClipped(allChildren[i], i)) {
-          clippedSoFar++
-        }
-      }
-      removeViewsInLayout(index - clippedSoFar, 1)
+      removeViewsInLayout(index - countClippedBefore(index), 1)
       invalidate()
     }
     removeFromArray(index)

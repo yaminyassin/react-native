@@ -246,6 +246,56 @@ class ReactViewGroupTest {
   }
 
   @Test
+  fun `View clipping - inserting a detached child does not scan earlier children`() {
+    val rvg = clippingViewGroup()
+    val first =
+        object : View(context) {
+          var clippingReads = 0
+
+          override fun getTag(key: Int): Any? {
+            if (key == R.id.view_clipped) {
+              clippingReads++
+            }
+            return super.getTag(key)
+          }
+        }
+    first.layout(0, 0, 100, 10)
+    rvg.addViewWithSubviewClippingEnabled(first, 0)
+    val reads = first.clippingReads
+
+    rvg.addViewWithSubviewClippingEnabled(TestView(context, 200), 1)
+
+    assertThat(first.clippingReads).isEqualTo(reads)
+    assertThat(rvg.allChildrenCount).isEqualTo(2)
+    assertThat(rvg.childCount).isEqualTo(1)
+  }
+
+  @Test
+  fun `View clipping - a visible insert skips clipped siblings before its position`() {
+    val rvg = clippingViewGroup()
+    rvg.clippingMargin = 10
+    val first = TestView(context, 0)
+    val clipped = TestView(context, 200)
+    val last = TestView(context, 20)
+    val middle = TestView(context, 105) // Visible only because of the clipping margin.
+    rvg.addViewWithSubviewClippingEnabled(first, 0)
+    rvg.addViewWithSubviewClippingEnabled(clipped, 1)
+    rvg.addViewWithSubviewClippingEnabled(last, 2)
+
+    rvg.addViewWithSubviewClippingEnabled(middle, 2)
+
+    assertThat(rvg.childCount).isEqualTo(3)
+    assertThat(rvg.getChildAt(0)).isSameAs(first)
+    assertThat(rvg.getChildAt(1)).isSameAs(middle)
+    assertThat(rvg.getChildAt(2)).isSameAs(last)
+
+    rvg.removeViewWithSubviewClippingEnabled(middle)
+    assertThat(rvg.childCount).isEqualTo(2)
+    assertThat(rvg.getChildAt(0)).isSameAs(first)
+    assertThat(rvg.getChildAt(1)).isSameAs(last)
+  }
+
+  @Test
   fun `View clipping - removing a later child while clipping one does not crash`() {
     val rvg = clippingViewGroup()
     val clippedByScroll = TestView(context, 0)
