@@ -10,7 +10,10 @@
 
 import '@react-native/fantom/src/setUpDefaultReactNativeEnvironment';
 
+import isUnreachable from '../../../../__tests__/utilities/isUnreachable';
 import {createHTMLCollection} from '../HTMLCollection';
+import * as Fantom from '@react-native/fantom';
+import nullthrows from 'nullthrows';
 
 describe('HTMLCollection', () => {
   it('provides an array-like interface', () => {
@@ -21,6 +24,47 @@ describe('HTMLCollection', () => {
     expect(collection[2]).toBe('c');
     expect(collection[3]).toBe(undefined);
     expect(collection.length).toBe(3);
+  });
+
+  it('keeps the original indexed property when creating another collection', () => {
+    const element = {};
+    const collection = createHTMLCollection([element]);
+    createHTMLCollection([{}]);
+
+    expect(Object.getOwnPropertyDescriptor(collection, 0)).toEqual({
+      value: element,
+      writable: false,
+      enumerable: true,
+      configurable: false,
+    });
+    expect(collection[0]).toBe(element);
+  });
+
+  it('releases the last element when the collection becomes unreachable', () => {
+    let lastElement;
+    Fantom.runTask(() => {
+      const collection = createHTMLCollection([{}, {}]);
+      lastElement = new WeakRef(collection[1]);
+    });
+
+    expect(isUnreachable(nullthrows(lastElement))).toBe(true);
+  });
+
+  it('releases earlier elements if collection creation throws', () => {
+    let firstElement;
+    Fantom.runTask(() => {
+      const elements = [{}, {}];
+      firstElement = new WeakRef(elements[0]);
+      Object.defineProperty(elements, 1, {
+        get() {
+          throw new Error('interrupted');
+        },
+      });
+
+      expect(() => createHTMLCollection(elements)).toThrow('interrupted');
+    });
+
+    expect(isUnreachable(nullthrows(firstElement))).toBe(true);
   });
 
   it('is immutable (loose mode)', () => {

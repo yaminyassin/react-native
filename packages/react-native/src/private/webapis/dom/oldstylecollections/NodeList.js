@@ -37,9 +37,15 @@ class NodeList<T> implements Iterable<T>, ArrayLike<T> {
    *          the signature of the constructor.
    */
   constructor(elements: ReadonlyArray<T>) {
-    for (let i = 0; i < elements.length; i++) {
-      REUSABLE_PROPERTY_DESCRIPTOR.value = elements[i];
-      Object.defineProperty(this, i, REUSABLE_PROPERTY_DESCRIPTOR);
+    const descriptor = REUSABLE_PROPERTY_DESCRIPTOR;
+    try {
+      for (let i = 0; i < elements.length; i++) {
+        descriptor.value = elements[i];
+        Object.defineProperty(this, i, descriptor);
+      }
+    } finally {
+      // Do not keep the last element alive after the collection is released.
+      descriptor.value = undefined;
     }
     this._length = elements.length;
   }
