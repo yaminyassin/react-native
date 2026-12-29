@@ -430,18 +430,28 @@ internal class ReactTextViewAccessibilityDelegate(
     private val links: List<AccessibleLink>
 
     init {
-      val accessibleLinks = mutableListOf<AccessibleLink>()
       val spans = text.getSpans(0, text.length, ClickableSpan::class.java)
 
       // Do not generate virtual views if whole text is a single link
-      if (!isWholeTextSingleLink(text, spans)) {
-        spans.sortBy { text.getSpanStart(it) }
+      if (spans.isEmpty() || isWholeTextSingleLink(text, spans)) {
+        links = emptyList()
+      } else {
+        val accessibleLinks = ArrayList<AccessibleLink>(spans.size)
+        var needsSorting = false
         for (i in spans.indices) {
           val span = spans[i]
           val start = text.getSpanStart(span)
           val end = text.getSpanEnd(span)
+          val previous = accessibleLinks.lastOrNull()
+          if (previous != null && start < previous.start) {
+            needsSorting = true
+          }
           // zero length spans, and out of range spans should not be included.
           if (start == end || start < 0 || end < 0 || start > text.length || end > text.length) {
+            // Keep a slot for each skipped ID. Empty spans can share a placeholder at one offset.
+            val gap = previous?.takeIf { it.start == start && it.description == null }
+            accessibleLinks.add(gap ?: AccessibleLink().also { it.start = start })
+            needsSorting = true
             continue
           }
 
@@ -452,8 +462,15 @@ internal class ReactTextViewAccessibilityDelegate(
           link.id = i
           accessibleLinks.add(link)
         }
+
+        if (needsSorting) {
+          // A span lookup may scan the entire span table. Compare the saved positions instead.
+          accessibleLinks.sortWith { a, b -> a.start.compareTo(b.start) }
+          accessibleLinks.forEachIndexed { id, link -> link.id = id }
+          accessibleLinks.removeAll { it.description == null }
+        }
+        links = accessibleLinks
       }
-      links = accessibleLinks
     }
 
     fun getLinkById(id: Int): AccessibleLink? {
