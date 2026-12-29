@@ -232,6 +232,43 @@ describe('AppRegistry', () => {
     });
 
     describe('setSurfaceProps', () => {
+      afterEach(() => jest.restoreAllMocks());
+
+      it('only serializes surface props for logging in development', () => {
+        const log = jest.spyOn(console, 'log').mockImplementation(() => {});
+        const toJSON = jest.fn(() => 'payload');
+        const appKey = 'SurfaceLogging';
+        const rootTag = createRoot().getRootTag();
+        AppRegistry.registerRunnable(appKey, () => {});
+
+        AppRegistry.setSurfaceProps(appKey, {
+          initialProps: {toJSON},
+          rootTag,
+        });
+
+        expect(toJSON).toHaveBeenCalledTimes(__DEV__ ? 1 : 0);
+        const message = 'Updating props for Surface "SurfaceLogging"';
+        expect(log).toHaveBeenCalledWith(
+          __DEV__
+            ? message +
+                ' with ' +
+                JSON.stringify({initialProps: 'payload', rootTag})
+            : message,
+        );
+      });
+
+      it('skips logging for LogBox', () => {
+        const log = jest.spyOn(console, 'log').mockImplementation(() => {});
+        const root = createRoot();
+        Fantom.runTask(() => {
+          AppRegistry.setSurfaceProps('LogBox', {
+            initialProps: {},
+            rootTag: root.getRootTag(),
+          });
+        });
+        expect(log).not.toHaveBeenCalled();
+      });
+
       it('updates surface props without remounting the registered app', () => {
         const onMount = jest.fn();
         const viewRef = createRef<React.ElementRef<typeof View>>();

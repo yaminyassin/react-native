@@ -260,11 +260,8 @@ export function setSurfaceProps(
   displayMode?: number,
 ): void {
   if (appKey !== 'LogBox') {
-    const msg =
-      'Updating props for Surface "' +
-      appKey +
-      '" with ' +
-      JSON.stringify(appParameters);
+    const logParams = __DEV__ ? ` with ${JSON.stringify(appParameters)}` : '';
+    const msg = `Updating props for Surface "${appKey}"${logParams}`;
     console.log(msg);
   }
   invariant(
