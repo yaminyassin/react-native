@@ -23,6 +23,7 @@ import setWebInterfaceToStringTag from '../../src/private/webapis/webidl/setWebI
 import CloseEvent from '../../src/private/webapis/websockets/events/CloseEvent';
 import Blob from '../Blob/Blob';
 import BlobManager from '../Blob/BlobManager';
+import * as BlobRegistry from '../Blob/BlobRegistry';
 import NativeEventEmitter from '../EventEmitter/NativeEventEmitter';
 import binaryToBase64 from '../Utilities/binaryToBase64';
 import Platform from '../Utilities/Platform';
@@ -242,7 +243,19 @@ class WebSocket extends EventTarget {
   _registerEvents(): void {
     this._subscriptions = [
       this._eventEmitter.addListener('websocketMessage', ev => {
-        if (ev.id !== this._socketId || this.readyState !== this.OPEN) {
+        if (ev.id !== this._socketId) {
+          return;
+        }
+        if (this.readyState !== this.OPEN) {
+          // Native may have stored the frame before close() ran on JS.
+          // A discarded message won't create a Blob to release it.
+          if (
+            ev.type === 'blob' &&
+            BlobManager.isAvailable &&
+            !BlobRegistry.has(ev.data.blobId)
+          ) {
+            BlobManager.release(ev.data.blobId);
+          }
           return;
         }
         let data: Blob | BlobData | ArrayBuffer | string = ev.data;
