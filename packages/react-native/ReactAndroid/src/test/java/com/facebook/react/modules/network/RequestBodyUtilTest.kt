@@ -13,12 +13,16 @@ package com.facebook.react.modules.network
 import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
+import com.sun.net.httpserver.HttpServer
 import java.io.ByteArrayInputStream
+import java.net.InetSocketAddress
 import java.util.zip.GZIPInputStream
 import okhttp3.MediaType
 import okio.Buffer
 import org.assertj.core.api.Assertions.assertThat
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.whenever
@@ -26,6 +30,7 @@ import org.robolectric.RobolectricTestRunner
 
 @RunWith(RobolectricTestRunner::class)
 class RequestBodyUtilTest {
+  @get:Rule val cacheDir = TemporaryFolder()
 
   @Test
   fun testIsGzipEncoding() {
@@ -38,12 +43,27 @@ class RequestBodyUtilTest {
   @Test
   fun testGetFileInputStreamWithHttpUri() {
     val context = mock<Context>()
-    val fileUri = "http://example.com/file"
-
-    // Since getDownloadFileInputStream is private and not mocked, it will throw an exception.
-    val result = RequestBodyUtil.getFileInputStream(context, fileUri)
-
-    assertThat(result).isNull() // Expected null due to exception handling
+    whenever(context.applicationContext).thenReturn(context)
+    whenever(context.cacheDir).thenReturn(cacheDir.root)
+    val bytes = ByteArray(16_385) { it.toByte() }
+    val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+    server.createContext("/file") { exchange ->
+      exchange.sendResponseHeaders(200, bytes.size.toLong())
+      exchange.responseBody.use { it.write(bytes) }
+    }
+    server.start()
+    try {
+      val baseUrl = "http://127.0.0.1:${server.address.port}"
+      checkNotNull(RequestBodyUtil.getFileInputStream(context, "$baseUrl/file")).use {
+        assertThat(cacheDir.root.listFiles()).isEmpty()
+        assertThat(it.available()).isEqualTo(bytes.size)
+        assertThat(it.readBytes()).isEqualTo(bytes)
+      }
+      assertThat(RequestBodyUtil.getFileInputStream(context, "$baseUrl/missing")).isNull()
+      assertThat(cacheDir.root.listFiles()).isEmpty()
+    } finally {
+      server.stop(0)
+    }
   }
 
   @Test

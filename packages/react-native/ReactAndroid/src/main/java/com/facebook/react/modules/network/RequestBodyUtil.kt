@@ -87,15 +87,24 @@ internal object RequestBodyUtil {
   private fun getDownloadFileInputStream(context: Context, uri: Uri): InputStream {
     val outputDir = context.applicationContext.cacheDir
     val file = File.createTempFile(NAME, TEMP_FILE_SUFFIX, outputDir)
-    file.deleteOnExit()
-
-    val url = URL(uri.toString())
-    FileOutputStream(file).use { stream ->
-      url.openStream().use { `is` ->
-        Channels.newChannel(`is`).use { channel ->
-          stream.channel.transferFrom(channel, 0, Long.MAX_VALUE)
-          return FileInputStream(file)
+    try {
+      val url = URL(uri.toString())
+      FileOutputStream(file).use { stream ->
+        url.openStream().use { `is` ->
+          Channels.newChannel(`is`).use { channel ->
+            stream.channel.transferFrom(channel, 0, Long.MAX_VALUE)
+          }
         }
+      }
+      return FileInputStream(file)
+    } finally {
+      // On Android the open reader keeps the file alive until it closes, even after unlinking.
+      try {
+        if (!file.delete()) {
+          file.deleteOnExit()
+        }
+      } catch (_: SecurityException) {
+        // Cleanup is best effort. Preserve the result of the download.
       }
     }
   }
