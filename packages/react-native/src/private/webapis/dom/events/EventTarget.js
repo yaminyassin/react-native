@@ -60,9 +60,12 @@ type EventListenerRegistration = {
   readonly passive: boolean,
   readonly once: boolean,
   removed: boolean,
+  abortListener?: EventListenerRegistration,
+  abortListenerMap?: WeakRef<ListenerRegistrations>,
 };
 
-type ListenersMap = Map<string, Map<EventListener, EventListenerRegistration>>;
+type ListenerRegistrations = Map<EventListener, EventListenerRegistration>;
+type ListenersMap = Map<string, ListenerRegistrations>;
 
 export default class EventTarget {
   [CAPTURING_LISTENERS_KEY]: ?ListenersMap;
@@ -120,16 +123,8 @@ export default class EventTarget {
       return;
     }
 
-    let listenersByType = getListenersForPhase(this, capture);
-    let listeners = listenersByType?.get(processedType);
-    if (listeners == null) {
-      if (listenersByType == null) {
-        listenersByType = new Map();
-        setListenersMap(this, capture, listenersByType);
-      }
-      listeners = new Map();
-      listenersByType.set(processedType, listeners);
-    } else if (listeners.has(callback)) {
+    const listeners = getOrCreateListeners(this, processedType, capture);
+    if (listeners.has(callback)) {
       return;
     }
 
@@ -141,21 +136,8 @@ export default class EventTarget {
     };
     listeners.set(callback, listener);
 
-    const nonNullListeners = listeners;
-
     if (signal != null) {
-      signal.addEventListener(
-        'abort',
-        () => {
-          listener.removed = true;
-          if (nonNullListeners.get(callback) === listener) {
-            nonNullListeners.delete(callback);
-          }
-        },
-        {
-          once: true,
-        },
-      );
+      addAbortListener(signal, listeners, listener);
     }
   }
 
@@ -193,6 +175,11 @@ export default class EventTarget {
     if (listener != null) {
       listener.removed = true;
       listeners.delete(callback);
+      const abortListener = listener.abortListener;
+      if (abortListener != null) {
+        abortListener.removed = true;
+        abortListener.abortListenerMap?.deref()?.delete(abortListener.callback);
+      }
     }
   }
 
@@ -268,6 +255,62 @@ Object.defineProperties(EventTarget.prototype, {
 });
 
 setPlatformObject(EventTarget);
+
+const originalAddEventListener = EventTarget.prototype.addEventListener;
+
+// Share one weak reference across registrations on the same signal. A live
+// target must not keep the signal or its other abort listeners alive.
+const abortListenerRefs = new WeakMap<
+  ListenerRegistrations,
+  WeakRef<ListenerRegistrations>,
+>();
+
+// This callback is reachable from the target. Create it in a scope that
+// cannot capture the signal or its other listeners.
+function createAbortCallback(
+  listeners: ListenerRegistrations,
+  listener: EventListenerRegistration,
+): () => void {
+  return () => {
+    listener.removed = true;
+    if (listeners.get(listener.callback) === listener) {
+      listeners.delete(listener.callback);
+    }
+  };
+}
+
+function addAbortListener(
+  signal: InternalAbortSignal,
+  listeners: ListenerRegistrations,
+  listener: EventListenerRegistration,
+): void {
+  const onAbort = createAbortCallback(listeners, listener);
+  // Preserve custom registration behavior and support engines without WeakRef.
+  const add = signal.addEventListener;
+  if (add !== originalAddEventListener || typeof WeakRef !== 'function') {
+    Reflect.apply(add, signal, ['abort', onAbort, {once: true}]);
+    return;
+  }
+
+  // Register at the same position as an ordinary one-shot abort listener.
+  // Keep the registration so removal can also invalidate a dispatch snapshot
+  // without invoking a possibly overridden signal.removeEventListener.
+  const abortListeners = getOrCreateListeners(signal, 'abort', false);
+  let ref = abortListenerRefs.get(abortListeners);
+  if (ref == null) {
+    ref = new WeakRef(abortListeners);
+    abortListenerRefs.set(abortListeners, ref);
+  }
+  const abortListener: EventListenerRegistration = {
+    callback: onAbort,
+    abortListenerMap: ref,
+    passive: false,
+    once: true,
+    removed: false,
+  };
+  abortListeners.set(onAbort, abortListener);
+  listener.abortListener = abortListener;
+}
 
 function validateCallback(callback: EventListener, methodName: string): void {
   if (typeof callback !== 'function' && typeof callback !== 'object') {
@@ -496,6 +539,24 @@ function invokeListeners(
 
 const CAPTURING_LISTENERS_KEY = Symbol('capturingListeners');
 const BUBBLING_LISTENERS_KEY = Symbol('bubblingListeners');
+
+function getOrCreateListeners(
+  target: EventTarget,
+  type: string,
+  capture: boolean,
+): ListenerRegistrations {
+  let listenersByType = getListenersForPhase(target, capture);
+  let listeners = listenersByType?.get(type);
+  if (listeners == null) {
+    if (listenersByType == null) {
+      listenersByType = new Map();
+      setListenersMap(target, capture, listenersByType);
+    }
+    listeners = new Map();
+    listenersByType.set(type, listeners);
+  }
+  return listeners;
+}
 
 function getListenersForPhase(
   eventTarget: EventTarget,
