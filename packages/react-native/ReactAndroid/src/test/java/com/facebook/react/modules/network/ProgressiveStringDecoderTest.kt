@@ -7,11 +7,14 @@
 
 package com.facebook.react.modules.network
 
+import com.facebook.common.logging.FLog
+import com.facebook.react.common.ReactConstants
 import java.nio.charset.Charset
 import java.nio.charset.StandardCharsets
 import kotlin.math.min
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.Test
+import org.mockito.Mockito.mockStatic
 
 class ProgressiveStringDecoderTest {
 
@@ -89,6 +92,50 @@ class ProgressiveStringDecoderTest {
   @Test
   fun testUTF8FourBytesSymbols() {
     chunkString(TEST_DATA_4_BYTES, StandardCharsets.UTF_8, 111)
+  }
+
+  @Test
+  fun testUTF8SplitCharacterAcrossShortReads() {
+    val decoder = ProgressiveStringDecoder(StandardCharsets.UTF_8)
+    val data = "a🚀b".toByteArray()
+    val buffer = ByteArray(8) { -1 }
+
+    data.copyInto(buffer, endIndex = 2)
+    assertThat(decoder.decodeNext(buffer, 2)).isEqualTo("a")
+    assertThat(decoder.decodeNext(buffer, 0)).isEmpty()
+    for (i in 2..3) {
+      buffer[0] = data[i]
+      assertThat(decoder.decodeNext(buffer, 1)).isEmpty()
+    }
+    data.copyInto(buffer, startIndex = 4)
+    assertThat(decoder.decodeNext(buffer, 2)).isEqualTo("🚀b")
+    assertThat(decoder.decodeNext("!".toByteArray(), 1)).isEqualTo("!")
+  }
+
+  @Test
+  fun testUTF8VariableChunkSizes() {
+    val decoder = ProgressiveStringDecoder(StandardCharsets.UTF_8)
+    val previous = decoder.decodeNext("first".toByteArray(), 5)
+    val large = "商品👋".repeat(900)
+    val data = large.toByteArray()
+    assertThat(decoder.decodeNext(data, data.size)).isEqualTo(large)
+
+    data[0] = 0
+    assertThat(decoder.decodeNext(data, 1)).isEqualTo("\u0000")
+    assertThat(decoder.decodeNext(data, 0)).isEmpty()
+    assertThat(previous).isEqualTo("first")
+  }
+
+  @Test
+  fun testUTF8MalformedChunkDoesNotAffectNextRead() {
+    mockStatic(FLog::class.java).use { log ->
+      val decoder = ProgressiveStringDecoder(StandardCharsets.UTF_8)
+      assertThat(decoder.decodeNext(byteArrayOf(65, -1), 2)).isEqualTo("A")
+      log.verifyNoInteractions()
+      assertThat(decoder.decodeNext("xyz".toByteArray(), 3)).isEmpty()
+      log.verify { FLog.w(ReactConstants.TAG, "failed to decode string from byte array") }
+      assertThat(decoder.decodeNext("ok".toByteArray(), 2)).isEqualTo("ok")
+    }
   }
 
   @Test
