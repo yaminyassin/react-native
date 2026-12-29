@@ -1261,26 +1261,34 @@ class ScrollView extends React.Component<ScrollViewProps, ScrollViewState> {
     index: number,
     event: LayoutChangeEvent,
     key: React.Key,
+    renderedProps: ScrollViewProps,
+    renderedPreviousKey: ?React.Key,
   ) {
     const {stickyHeaderIndices} = this.props;
     if (!stickyHeaderIndices) {
       return;
     }
-    const childArray = React.Children.toArray<$FlowFixMe>(this.props.children);
-    if (key !== this._getKeyForIndex(index, childArray)) {
-      // ignore stale layout update
-      return;
+    let previousHeaderKey = renderedPreviousKey;
+    if (renderedProps !== this.props) {
+      // A delayed layout may be stale or have a different previous header.
+      const childArray = React.Children.toArray<$FlowFixMe>(
+        this.props.children,
+      );
+      if (key !== this._getKeyForIndex(index, childArray)) {
+        return;
+      }
+      const indexOfIndex = stickyHeaderIndices.indexOf(index);
+      previousHeaderKey = this._getKeyForIndex(
+        stickyHeaderIndices[indexOfIndex - 1],
+        childArray,
+      );
     }
 
     const layoutY = event.nativeEvent.layout.y;
     this._headerLayoutYs.set(key, layoutY);
 
-    const indexOfIndex = stickyHeaderIndices.indexOf(index);
-    const previousHeaderIndex = stickyHeaderIndices[indexOfIndex - 1];
-    if (previousHeaderIndex != null) {
-      const previousHeader = this._stickyHeaderRefs.get(
-        this._getKeyForIndex(previousHeaderIndex, childArray),
-      );
+    if (previousHeaderKey != null) {
+      const previousHeader = this._stickyHeaderRefs.get(previousHeaderKey);
       previousHeader &&
         previousHeader.setNextHeaderY &&
         previousHeader.setNextHeaderY(layoutY);
@@ -1825,10 +1833,15 @@ class ScrollView extends React.Component<ScrollViewProps, ScrollViewState> {
     children = React.Children.toArray<$FlowFixMe>(children);
 
     if (stickyHeaderIndices != null && stickyHeaderIndices.length > 0) {
+      const renderedProps = this.props;
       children = children.map((child, index) => {
         const indexOfIndex = child ? stickyHeaderIndices.indexOf(index) : -1;
         if (indexOfIndex > -1) {
           const key = child.key;
+          const previousHeaderKey = this._getKeyForIndex(
+            stickyHeaderIndices[indexOfIndex - 1],
+            children,
+          );
           const nextIndex = stickyHeaderIndices[indexOfIndex + 1];
           const StickyHeaderComponent =
             this.props.StickyHeaderComponent || ScrollViewStickyHeader;
@@ -1839,7 +1852,15 @@ class ScrollView extends React.Component<ScrollViewProps, ScrollViewState> {
               nextHeaderLayoutY={this._headerLayoutYs.get(
                 this._getKeyForIndex(nextIndex, children),
               )}
-              onLayout={event => this._onStickyHeaderLayout(index, event, key)}
+              onLayout={event =>
+                this._onStickyHeaderLayout(
+                  index,
+                  event,
+                  key,
+                  renderedProps,
+                  previousHeaderKey,
+                )
+              }
               scrollAnimatedValue={this._scrollAnimatedValue}
               inverted={this.props.invertStickyHeaders}
               hiddenOnScroll={this.props.stickyHeaderHiddenOnScroll}
