@@ -355,9 +355,15 @@ internal class ImageLoaderModule : NativeImageLoaderAndroidSpec, LifecycleEventL
           override fun doInBackgroundGuarded(vararg params: Void) {
             val result = buildReadableMap {
               val imagePipeline: ImagePipeline = this@ImageLoaderModule.imagePipeline
-              repeat(uris.size()) { index ->
+              // The result is keyed by URI. Avoid repeated cache checks even for misses.
+              val count = uris.size()
+              val checkedUris = if (count > 1) HashSet<String>() else null
+              repeat(count) { index ->
                 val uriString = uris.getString(index)
-                if (!uriString.isNullOrEmpty()) {
+                if (
+                    !uriString.isNullOrEmpty() &&
+                        (checkedUris == null || checkedUris.add(uriString))
+                ) {
                   val uri = Uri.parse(uriString)
                   if (imagePipeline.isInBitmapMemoryCache(uri)) {
                     put(uriString, "memory")
