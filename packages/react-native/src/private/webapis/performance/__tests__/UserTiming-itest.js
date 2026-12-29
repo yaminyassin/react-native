@@ -11,8 +11,10 @@
 import '@react-native/fantom/src/setUpDefaultReactNativeEnvironment';
 
 import ensureInstance from '../../../__tests__/utilities/ensureInstance';
+import isUnreachable from '../../../__tests__/utilities/isUnreachable';
 import DOMException from '../../errors/DOMException';
 import * as Fantom from '@react-native/fantom';
+import nullthrows from 'nullthrows';
 
 function getThrownError(fn: () => unknown): unknown {
   try {
@@ -91,8 +93,23 @@ describe('User Timing', () => {
         detail: originalDetail,
       });
 
-      expect(mark.detail).toEqual(originalDetail);
-      expect(mark.detail).not.toBe(originalDetail);
+      const detail = mark.detail;
+      expect(detail).toEqual(originalDetail);
+      expect(detail).not.toBe(originalDetail);
+
+      performance.clearMarks();
+      expect(mark.detail).toBe(detail);
+    });
+
+    it('releases the detail when the last mark is cleared and discarded', () => {
+      let weakDetail;
+      Fantom.runTask(() => {
+        const mark = performance.mark('last-mark', {detail: [1, 2, 3]});
+        weakDetail = new WeakRef(ensureInstance(mark.detail, Array));
+        performance.clearMarks();
+      });
+
+      expect(isUnreachable(nullthrows(weakDetail))).toBe(true);
     });
 
     it('provides a null detail if it is not provided or is undefined', () => {
@@ -486,8 +503,25 @@ describe('User Timing', () => {
         detail: originalDetail,
       });
 
-      expect(measure.detail).toEqual(originalDetail);
-      expect(measure.detail).not.toBe(originalDetail);
+      const detail = measure.detail;
+      expect(detail).toEqual(originalDetail);
+      expect(detail).not.toBe(originalDetail);
+
+      performance.clearMeasures();
+      expect(measure.detail).toBe(detail);
+    });
+
+    it('releases the detail when the last measure is cleared and discarded', () => {
+      let weakDetail;
+      Fantom.runTask(() => {
+        const measure = performance.measure('last-measure', {
+          detail: [1, 2, 3],
+        });
+        weakDetail = new WeakRef(ensureInstance(measure.detail, Array));
+        performance.clearMeasures();
+      });
+
+      expect(isUnreachable(nullthrows(weakDetail))).toBe(true);
     });
 
     it('provides a null detail if it is not provided or is undefined', () => {
