@@ -389,11 +389,17 @@ function parseBackgroundImageCSSString(
   cssString: string,
 ): ReadonlyArray<ParsedBackgroundImageValue> {
   const backgroundImages: Array<ParsedBackgroundImageValue> = [];
-  const bgImageStrings = splitGradients(cssString);
+  // Until the first closing parenthesis, every comma belongs to the url.
+  // Avoid splitting a single url, which can contain a large data URI.
+  const singleURL =
+    cssString.length >= 'url()'.length &&
+    URL_FUNCTION_REGEX.test(cssString) &&
+    cssString.indexOf(')') === cssString.length - 1;
+  const bgImageStrings = singleURL ? [cssString] : splitGradients(cssString);
 
   for (const bgImageString of bgImageStrings) {
-    if (URL_FUNCTION_REGEX.test(bgImageString)) {
-      const uri = parseURLFunctionBody(bgImageString.slice('url('.length));
+    if (singleURL || URL_FUNCTION_REGEX.test(bgImageString)) {
+      const uri = parseURLFunction(bgImageString);
       if (uri == null) {
         // An invalid url makes the whole list invalid. Same as web.
         return [];
@@ -436,78 +442,36 @@ const isCSSWhitespace = (char: string): boolean =>
   char === '\r' ||
   char === '\f';
 
-const isCSSNewline = (char: string): boolean =>
-  char === '\n' || char === '\r' || char === '\f';
+const CSS_NEWLINE_REGEX = /[\n\r\f]/;
+// CSS whitespace, non-printable code points, quotes and parentheses.
+// https://www.w3.org/TR/css-syntax-3/#consume-url-token
+// eslint-disable-next-line no-control-regex
+const INVALID_UNQUOTED_URL_REGEX = /[\x00-\x20"'()\x7f]/;
 
-// https://www.w3.org/TR/css-syntax-3/#non-printable-code-point
-const isCSSNonPrintable = (char: string): boolean => {
-  const code = char.charCodeAt(0);
-  return (
-    code <= 0x08 ||
-    code === 0x0b ||
-    (code >= 0x0e && code <= 0x1f) ||
-    code === 0x7f
-  );
-};
-
-// Parses the text after `url(`. Returns the url, or null for an invalid url.
-// The unquoted form follows https://www.w3.org/TR/css-syntax-3/#consume-url-token
-// and the quoted form is a string token followed by `)`.
-function parseURLFunctionBody(input: string): ?string {
-  let i = 0;
-  while (i < input.length && isCSSWhitespace(input[i])) {
-    i++;
+// The caller has already checked the opening `url(`.
+function parseURLFunction(input: string): ?string {
+  // A missing closing parenthesis is allowed only for unquoted urls.
+  const closed = input.endsWith(')');
+  let start = 'url('.length;
+  let end = closed ? input.length - 1 : input.length;
+  while (start < end && isCSSWhitespace(input[start])) {
+    start++;
+  }
+  while (end > start && isCSSWhitespace(input[end - 1])) {
+    end--;
   }
 
-  const quote = input[i];
+  const quote = input[start];
   if (quote === '"' || quote === "'") {
-    let uri = '';
-    i++;
-    while (true) {
-      if (i >= input.length || isCSSNewline(input[i])) {
-        return null;
-      }
-      const char = input[i];
-      if (char === quote) {
-        i++;
-        break;
-      }
-      uri += char;
-      i++;
-    }
-    while (i < input.length && isCSSWhitespace(input[i])) {
-      i++;
-    }
-    return input[i] === ')' && i === input.length - 1 ? uri : null;
-  }
-
-  let uri = '';
-  while (i < input.length) {
-    const char = input[i];
-    if (char === ')') {
-      return i === input.length - 1 ? uri : null;
-    }
-    if (isCSSWhitespace(char)) {
-      while (i < input.length && isCSSWhitespace(input[i])) {
-        i++;
-      }
-      return i >= input.length || (input[i] === ')' && i === input.length - 1)
-        ? uri
-        : null;
-    }
-    if (
-      char === '"' ||
-      char === "'" ||
-      char === '(' ||
-      isCSSNonPrintable(char)
-    ) {
+    if (!closed || input.indexOf(quote, start + 1) !== end - 1) {
       return null;
     }
-    uri += char;
-    i++;
+    const uri = input.slice(start + 1, end - 1);
+    return CSS_NEWLINE_REGEX.test(uri) ? null : uri;
   }
-  // A missing `)` at the end is a parse error, but the url is kept.
-  return uri;
+
+  const uri = input.slice(start, end);
+  return INVALID_UNQUOTED_URL_REGEX.test(uri) ? null : uri;
 }
 
 function parseRadialGradientCSSString(

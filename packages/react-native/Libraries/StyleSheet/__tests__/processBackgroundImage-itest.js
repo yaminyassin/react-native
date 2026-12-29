@@ -1535,6 +1535,61 @@ describe('processBackgroundImage', () => {
     ]);
   });
 
+  it('should preserve long unquoted data urls and their padding', () => {
+    const uri = 'data:image/png;base64,' + 'aB0/'.repeat(1024) + 'xQ==';
+    expect(processBackgroundImage(`UrL(\t${uri}\r\f )`)).toEqual([
+      {type: 'url', uri},
+    ]);
+  });
+
+  it('should trim only CSS whitespace inside an unquoted url', () => {
+    const uri = '\u00a0عربي💡\u00a0';
+    expect(processBackgroundImage(`url( ${uri}\n )`)).toEqual([
+      {type: 'url', uri},
+    ]);
+  });
+
+  it('should keep spaces and parentheses inside the matching quotes', () => {
+    const uri = ' a"),b(\u000b.png ';
+    expect(processBackgroundImage(`url( '${uri}'\t)`)).toEqual([
+      {type: 'url', uri},
+    ]);
+  });
+
+  it('should replace line feeds with spaces before parsing quoted urls', () => {
+    expect(processBackgroundImage('url("a\nb")')).toEqual([
+      {type: 'url', uri: 'a b'},
+    ]);
+  });
+
+  it('should reject non-printable characters anywhere in an unquoted url', () => {
+    for (const char of [
+      '\u0000',
+      '\u0008',
+      '\u000b',
+      '\u000e',
+      '\u001f',
+      '\u007f',
+    ]) {
+      expect(processBackgroundImage(`url(a${char}.png)`)).toEqual([]);
+      expect(processBackgroundImage(`url(first), url(last${char})`)).toEqual(
+        [],
+      );
+    }
+  });
+
+  it('should reject a carriage return or form feed inside a quoted url', () => {
+    expect(processBackgroundImage('url("a\rb")')).toEqual([]);
+    expect(processBackgroundImage("url('a\fb')")).toEqual([]);
+  });
+
+  it('should accept a missing closing parenthesis only for unquoted urls', () => {
+    expect(processBackgroundImage('url("a.png"')).toEqual([]);
+    expect(processBackgroundImage('url(a.png \t')).toEqual([
+      {type: 'url', uri: 'a.png'},
+    ]);
+  });
+
   it('should parse multiple urls', () => {
     const result = processBackgroundImage(
       'url(https://example.com/bg1.png), url(https://example.com/bg2.png)',
