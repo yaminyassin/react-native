@@ -13,6 +13,7 @@ import java.nio.ByteBuffer
 import java.nio.CharBuffer
 import java.nio.charset.Charset
 import java.nio.charset.CharsetDecoder
+import java.nio.charset.StandardCharsets
 
 /**
  * Class to decode encoded strings from byte array chunks. As in different encodings single
@@ -24,6 +25,7 @@ import java.nio.charset.CharsetDecoder
  */
 internal class ProgressiveStringDecoder(charset: Charset) {
   private val decoder: CharsetDecoder = charset.newDecoder()
+  private var utf8Output: CharBuffer? = null
   private var remainder: ByteArray? = null
 
   /**
@@ -46,37 +48,40 @@ internal class ProgressiveStringDecoder(charset: Charset) {
       length += r.size
     }
 
-    var decodeBuffer = ByteBuffer.wrap(decodeData, 0, length)
-    var result: CharBuffer? = null
-    var decoded = false
-    var remainderLength = 0
+    // Retry a split character with up to three bytes saved for the next chunk.
+    for (remainderLength in 0..3) {
+      val end = length - remainderLength
+      val result = tryDecode(ByteBuffer.wrap(decodeData, 0, end)) ?: continue
+      remainder = if (remainderLength > 0) decodeData.copyOfRange(end, length) else null
+      return String(result.array(), 0, result.length)
+    }
 
-    while (!decoded && (remainderLength < 4)) {
-      try {
-        result = decoder.decode(decodeBuffer)
-        decoded = true
-      } catch (e: CharacterCodingException) {
-        remainderLength++
-        decodeBuffer = ByteBuffer.wrap(decodeData, 0, length - remainderLength)
+    remainder = null
+    FLog.w(ReactConstants.TAG, "failed to decode string from byte array")
+    return EMPTY_STRING
+  }
+
+  private fun tryDecode(bytes: ByteBuffer): CharBuffer? {
+    if (decoder.charset() != StandardCharsets.UTF_8) {
+      return try {
+        decoder.decode(bytes)
+      } catch (_: CharacterCodingException) {
+        null
       }
     }
 
-    val hasRemainder = decoded && remainderLength > 0
-    remainder =
-        if (hasRemainder) {
-          ByteArray(remainderLength).apply {
-            System.arraycopy(decodeData, length - remainderLength, this, 0, remainderLength)
-          }
-        } else {
-          null
-        }
-
-    if (!decoded) {
-      FLog.w(ReactConstants.TAG, "failed to decode string from byte array")
-      return EMPTY_STRING
-    } else {
-      return result?.let { String(it.array(), 0, it.length) } ?: EMPTY_STRING
+    // UTF-8 needs at most one UTF-16 code unit per input byte. Reuse this response's
+    // buffer and check the decoder result instead of throwing on a split character.
+    val output =
+        utf8Output?.takeIf { it.capacity() >= bytes.remaining() }
+            ?: CharBuffer.allocate(bytes.remaining()).also { utf8Output = it }
+    output.clear()
+    decoder.reset()
+    if (!decoder.decode(bytes, output, true).isUnderflow || !decoder.flush(output).isUnderflow) {
+      return null
     }
+    output.flip()
+    return output
   }
 
   companion object {
