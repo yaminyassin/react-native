@@ -24,7 +24,7 @@
 
 namespace facebook::react {
 
-using NativePerformancePerformanceObserverCallback = AsyncCallback<>;
+using NativePerformancePerformanceObserverCallback = jsi::Function;
 using NativePerformancePerformanceObserverObserveOptions = NativePerformancePerformanceObserverInit<
     // entryTypes
     std::optional<std::vector<int>>,

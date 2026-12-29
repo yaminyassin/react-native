@@ -10,8 +10,10 @@
 
 import '@react-native/fantom/src/setUpDefaultReactNativeEnvironment';
 
+import isUnreachable from '../../../__tests__/utilities/isUnreachable';
 import {PerformanceObserverEntryList} from '../PerformanceObserver';
 import * as Fantom from '@react-native/fantom';
+import nullthrows from 'nullthrows';
 
 describe('PerformanceObserver', () => {
   describe('constructor', () => {
@@ -97,8 +99,10 @@ describe('PerformanceObserver', () => {
 
     afterEach(() => {
       jest.restoreAllMocks();
-      markObserver?.disconnect();
-      measureObserver?.disconnect();
+      Fantom.runTask(() => {
+        markObserver?.disconnect();
+        measureObserver?.disconnect();
+      });
       performance.clearMarks(markName);
       performance.clearMeasures(measureName);
     });
@@ -188,6 +192,82 @@ describe('PerformanceObserver', () => {
         observer.observe({entryTypes: ['mark'], buffered: true}),
       ).toThrow(
         "Failed to execute 'observe' on 'PerformanceObserver': An observe() call must not include both entryTypes and buffered arguments.",
+      );
+    });
+  });
+
+  describe('disconnect()', () => {
+    const markName = 'disconnect-mark';
+
+    afterEach(() => {
+      performance.clearMarks(markName);
+    });
+
+    it('releases the observer when there are no pending entries', () => {
+      let weakObserver;
+      Fantom.runTask(() => {
+        const observer = new PerformanceObserver(() => {});
+        observer.observe({type: 'mark'});
+        observer.disconnect();
+        weakObserver = new WeakRef(observer);
+      });
+
+      expect(isUnreachable(nullthrows(weakObserver))).toBe(true);
+    });
+
+    it('keeps an active observer alive until it disconnects itself', () => {
+      let maybeWeakObserver;
+      let calls = 0;
+      Fantom.runTask(() => {
+        const observer = new PerformanceObserver((entries, self) => {
+          calls++;
+          self.disconnect();
+        });
+        observer.observe({type: 'mark'});
+        maybeWeakObserver = new WeakRef(observer);
+      });
+
+      const weakObserver = nullthrows(maybeWeakObserver);
+      expect(isUnreachable(weakObserver)).toBe(false);
+      Fantom.runTask(() => {
+        performance.mark(markName);
+      });
+
+      expect(calls).toBe(1);
+      expect(isUnreachable(weakObserver)).toBe(true);
+    });
+
+    it('delivers queued entries and resumes observation after reconnecting', () => {
+      const callback = jest.fn();
+      const observer = new PerformanceObserver(callback);
+
+      Fantom.runTask(() => {
+        observer.observe({type: 'mark'});
+        performance.mark(markName);
+        observer.disconnect();
+        observer.disconnect();
+        performance.mark(markName);
+      });
+
+      expect(callback).toHaveBeenCalledTimes(1);
+      expect(callback.mock.lastCall[0].getEntries()).toHaveLength(1);
+      expect(callback.mock.lastCall[1]).toBe(observer);
+
+      Fantom.runTask(() => {
+        observer.observe({type: 'mark'});
+        performance.mark(markName);
+        observer.disconnect();
+        expect(observer.takeRecords()).toHaveLength(1);
+      });
+      expect(callback).toHaveBeenCalledTimes(1);
+
+      Fantom.runTask(() => {
+        observer.observe({type: 'mark', buffered: true});
+        observer.disconnect();
+      });
+      expect(callback).toHaveBeenCalledTimes(2);
+      expect(callback.mock.lastCall[0].getEntriesByName(markName)).toHaveLength(
+        3,
       );
     });
   });
