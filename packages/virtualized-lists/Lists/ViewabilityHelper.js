@@ -83,7 +83,7 @@ class ViewabilityHelper {
   _config: ViewabilityConfig;
   _hasInteracted: boolean = false;
   _pendingSuppressedUpdate: boolean = false;
-  _timers: Set<ReturnType<typeof setTimeout>> = new Set();
+  _timer: ?ReturnType<typeof setTimeout> = null;
   _updateGeneration: number = 0;
   _viewableIndices: Array<number> = [];
   _viewableItems: Map<string, ViewToken> = new Map();
@@ -94,11 +94,20 @@ class ViewabilityHelper {
     this._config = config;
   }
 
-  /**
-   * Cleanup, e.g. on unmount. Clears any pending timers.
-   */
   dispose() {
-    this._timers.forEach(clearTimeout);
+    this._invalidatePendingUpdate();
+  }
+
+  _invalidatePendingUpdate(): number {
+    // Only the latest update can publish. Release the previous callback and
+    // its list data now, even when minimumViewTime is long.
+    this._updateGeneration++;
+    this._pendingSuppressedUpdate = false;
+    if (this._timer != null) {
+      clearTimeout(this._timer);
+      this._timer = null;
+    }
+    return this._updateGeneration;
   }
 
   /**
@@ -200,25 +209,20 @@ class ViewabilityHelper {
     // items reported before an ancestor moved off screen.
     suppressViewableItems?: boolean,
   ): void {
-    const updateGeneration = this._updateGeneration + 1;
     const itemCount = props.getItemCount(props.data);
     if (
       suppressViewableItems !== true &&
       this._config.waitForInteraction &&
       !this._hasInteracted
     ) {
-      this._updateGeneration = updateGeneration;
-      this._pendingSuppressedUpdate = false;
-      this._viewableIndices = [];
+      this.resetViewableIndices();
       return;
     }
     if (
       suppressViewableItems !== true &&
       (itemCount === 0 || !listMetrics.getCellMetrics(0, props))
     ) {
-      this._updateGeneration = updateGeneration;
-      this._pendingSuppressedUpdate = false;
-      this._viewableIndices = [];
+      this.resetViewableIndices();
       return;
     }
     let viewableIndices: Array<number> = [];
@@ -243,14 +247,15 @@ class ViewabilityHelper {
       return;
     }
     this._viewableIndices = viewableIndices;
-    this._updateGeneration = updateGeneration;
     if (this._config.minimumViewTime) {
+      const updateGeneration = this._invalidatePendingUpdate();
       this._pendingSuppressedUpdate = suppressViewableItems === true;
-      const handle: ReturnType<typeof setTimeout> = setTimeout(() => {
-        this._timers.delete(handle);
+      this._timer = setTimeout(() => {
+        // A cancelled callback may already be queued for delivery.
         if (this._updateGeneration !== updateGeneration) {
           return;
         }
+        this._timer = null;
         this._pendingSuppressedUpdate = false;
         this._onUpdateSync(
           props,
@@ -259,9 +264,10 @@ class ViewabilityHelper {
           createViewToken,
         );
       }, this._config.minimumViewTime);
-      this._timers.add(handle);
     } else {
-      this._pendingSuppressedUpdate = false;
+      if (this._timer != null) {
+        this._invalidatePendingUpdate();
+      }
       this._onUpdateSync(
         props,
         viewableIndices,
@@ -276,8 +282,7 @@ class ViewabilityHelper {
    */
   resetViewableIndices() {
     this._viewableIndices = [];
-    this._pendingSuppressedUpdate = false;
-    this._updateGeneration++;
+    this._invalidatePendingUpdate();
   }
 
   /**

@@ -615,19 +615,82 @@ describe('<FlatList>', () => {
       });
 
       describe('when minimumViewTime is set', () => {
+        let root: Fantom.Root;
         let timerMock: Fantom.TimerMock | null = null;
 
+        beforeEach(() => {
+          root = Fantom.createRoot({
+            viewportWidth: 400,
+            viewportHeight: 200,
+          });
+        });
+
         afterEach(() => {
+          root.destroy();
           const timers = timerMock;
           timerMock = null;
           timers?.uninstall();
         });
 
+        it('keeps only the latest timer without delaying unchanged items', () => {
+          const ref = createRef<FlatList<{key: string}>>();
+          const onViewableItemsChanged = jest.fn();
+          const timers = Fantom.installTimerMock();
+          timerMock = timers;
+
+          function render(data: Array<{key: string}>) {
+            Fantom.runTask(() => {
+              root.render(
+                <FlatList
+                  ref={ref}
+                  data={data}
+                  renderItem={() => (
+                    <View style={{height: 100}} collapsable={false} />
+                  )}
+                  getItemLayout={(
+                    _data: ?Readonly<$ArrayLike<{key: string}>>,
+                    index: number,
+                  ) => ({index, length: 100, offset: index * 100})}
+                  viewabilityConfig={{
+                    itemVisiblePercentThreshold: 50,
+                    minimumViewTime: 300,
+                  }}
+                  onViewableItemsChanged={onViewableItemsChanged}
+                  updateCellsBatchingPeriod={10}
+                />,
+              );
+            });
+          }
+
+          render(Array.from({length: 6}, (_, i) => ({key: String(i)})));
+          const scrollView = nullthrows(
+            nullthrows(ref.current).getNativeScrollRef(),
+          );
+          Fantom.scrollTo(scrollView, {x: 0, y: 100});
+          timers.advanceTimersByTime(60);
+          Fantom.scrollTo(scrollView, {x: 0, y: 200});
+          timers.advanceTimersByTime(60);
+          expect(timers.getPendingTimerCount()).toBe(1);
+
+          // Rows 2 and 3 remain viewable. Their original deadline still applies.
+          Fantom.scrollTo(scrollView, {x: 0, y: 210});
+          timers.advanceTimersByTime(239);
+          expect(onViewableItemsChanged).not.toHaveBeenCalled();
+          timers.advanceTimersByTime(1);
+          expect(onViewableItemsChanged).toHaveBeenCalledTimes(1);
+          const {viewableItems} = onViewableItemsChanged.mock.calls[0][0];
+          expect(viewableItems.map((item: {key: string}) => item.key)).toEqual([
+            '2',
+            '3',
+          ]);
+
+          Fantom.scrollTo(scrollView, {x: 0, y: 300});
+          render([]);
+          timers.advanceTimersByTime(60);
+          expect(timers.getPendingTimerCount()).toBe(0);
+        });
+
         it('waits for items to be visible long enough before reporting them', () => {
-          const root = Fantom.createRoot({
-            viewportWidth: 400,
-            viewportHeight: 200,
-          });
           const onViewableItemsChanged = jest.fn();
           const flatListRef = createRef<FlatList<{key: string}>>();
           const timers = Fantom.installTimerMock();
