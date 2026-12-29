@@ -4,7 +4,7 @@
  * This source code is licensed under the MIT license found in the
  * LICENSE file in the root directory of this source tree.
  *
- * @flow strict
+ * @flow strict-local
  * @format
  */
 
@@ -12,7 +12,10 @@ import '@react-native/fantom/src/setUpDefaultReactNativeEnvironment';
 
 import type {EventSubscription} from '../EventEmitter';
 
+import isUnreachable from '../../../../src/private/__tests__/utilities/isUnreachable';
 import EventEmitter from '../EventEmitter';
+import * as Fantom from '@react-native/fantom';
+import nullthrows from 'nullthrows';
 
 describe('listeners', () => {
   it('does nothing without listeners', () => {
@@ -222,6 +225,46 @@ describe('removing subscriptions', () => {
     expect(() => {
       subscription.remove();
     }).not.toThrow();
+  });
+
+  for (const eventType of ['A', undefined] as const) {
+    const scope = eventType == null ? 'all events' : 'one event';
+    it(`releases other listeners when removing subscriptions for ${scope}`, () => {
+      const emitter = new EventEmitter<{A: []}>();
+      const subscription = emitter.addListener('A', () => {});
+      let weakContext;
+      Fantom.runTask(() => {
+        const context = {};
+        weakContext = new WeakRef(context);
+        emitter.addListener('A', () => {}, context);
+      });
+      const ref = nullthrows(weakContext);
+      expect(isUnreachable(ref)).toBe(false);
+
+      emitter.removeAllListeners(eventType);
+
+      expect(isUnreachable(ref)).toBe(true);
+      subscription.remove();
+    });
+  }
+
+  it('keeps new listeners when a stale subscription is removed during emission', () => {
+    const emitter = new EventEmitter<{A: []}>();
+    const calls: Array<string> = [];
+    const stale = emitter.addListener('A', () => {
+      calls.push('first');
+      emitter.removeAllListeners('A');
+      emitter.addListener('A', () => calls.push('new'));
+      emitter.emit('A');
+    });
+    emitter.addListener('A', () => {
+      calls.push('second');
+      stale.remove();
+    });
+
+    emitter.emit('A');
+    emitter.emit('A');
+    expect(calls).toEqual(['first', 'new', 'second', 'new']);
   });
 
   it('removes all listeners', () => {

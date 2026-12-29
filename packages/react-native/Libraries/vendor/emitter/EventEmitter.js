@@ -144,10 +144,16 @@ export default class EventEmitter<
   removeAllListeners<TEvent extends keyof TEventToArgsMap>(
     eventType?: ?TEvent,
   ): void {
+    // A subscription's remove method closes over the whole set. Clear it so
+    // keeping one subscription alive doesn't retain the other listeners.
     if (eventType == null) {
+      for (const registrations of Object.values(this.#registry)) {
+        registrations?.clear();
+      }
       // $FlowFixMe[incompatible-type]
       this.#registry = Object.create(null);
     } else {
+      this.#registry[eventType]?.clear();
       delete this.#registry[eventType];
     }
   }
