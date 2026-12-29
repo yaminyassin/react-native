@@ -11,10 +11,10 @@
 
 'use strict';
 
-// Globally Unique Immediate ID.
-let GUIID = 1;
-
-// A global set of the currently cleared immediates.
+// Microtasks run in FIFO order. Only IDs strictly between the last
+// processed ID and the next ID are still pending.
+let nextImmediateID = 1;
+let lastProcessedID = 0;
 const clearedImmediates: Set<number> = new Set();
 
 /**
@@ -37,19 +37,12 @@ export function setImmediate<TArgs extends Array<unknown>>(
     );
   }
 
-  const id = GUIID++;
-  // This is an edgey case in which the sequentially assigned ID has been
-  // "guessed" and "cleared" ahead of time, so we need to clear it up first.
-  if (clearedImmediates.has(id)) {
-    clearedImmediates.delete(id);
-  }
+  const id = nextImmediateID++;
 
   global.queueMicrotask(() => {
-    if (!clearedImmediates.has(id)) {
+    lastProcessedID = id;
+    if (!clearedImmediates.delete(id)) {
       callback.apply(undefined, args);
-    } else {
-      // Free up the Set entry.
-      clearedImmediates.delete(id);
     }
   });
 
@@ -60,5 +53,11 @@ export function setImmediate<TArgs extends Array<unknown>>(
  * @param {number} immediateID The ID of the immediate to be cleared.
  */
 export function clearImmediate(immediateID: number) {
-  clearedImmediates.add(immediateID);
+  if (
+    Number.isInteger(immediateID) &&
+    immediateID > lastProcessedID &&
+    immediateID < nextImmediateID
+  ) {
+    clearedImmediates.add(immediateID);
+  }
 }
