@@ -238,15 +238,30 @@ internal object NetworkEventUtil {
   @JvmStatic
   fun okHttpHeadersToMap(headers: Headers): Map<String, String> {
     val responseHeaders = mutableMapOf<String, String>()
+    var repeatedHeaders: MutableMap<String, StringBuilder>? = null
     for (i in 0 until headers.size()) {
-      val headerName = headers.name(i)
-      // multiple values for the same header
-      if (responseHeaders.containsKey(headerName)) {
-        responseHeaders[headerName] = "${responseHeaders[headerName]}, ${headers.value(i)}"
+      val name = headers.name(i)
+      val value = headers.value(i)
+      val prefix = responseHeaders.putIfAbsent(name, value)
+      if (prefix == null) {
+        continue
+      }
+      // Avoid a second map for short values. Each separator grows the prefix by two,
+      // so at most eight joins per name use string concatenation.
+      if (prefix.length < 16) {
+        responseHeaders[name] = "$prefix, $value"
       } else {
-        responseHeaders[headerName] = headers.value(i)
+        // Leave the prefix in the original map so later values use the same builder.
+        if (repeatedHeaders == null) {
+          repeatedHeaders = HashMap(2)
+        }
+        repeatedHeaders
+            .getOrPut(name) { StringBuilder(prefix.length + 2 + value.length).append(prefix) }
+            .append(", ")
+            .append(value)
       }
     }
+    repeatedHeaders?.forEach { (name, values) -> responseHeaders[name] = values.toString() }
     return responseHeaders
   }
 
