@@ -112,7 +112,12 @@ class BlobManager {
    * Used internally by modules like XHR, WebSocket, etc.
    */
   static createFromOptions(options: BlobData): Blob {
-    BlobRegistry.register(options.blobId);
+    const blob = BlobManager.#createBlob(options);
+    BlobRegistry.register(options.blobId, blob.data.__collector);
+    return blob;
+  }
+
+  static #createBlob(options: BlobData): Blob {
     // $FlowFixMe[prop-missing]
     // $FlowFixMe[unsafe-object-assign]
     return Object.assign(Object.create(Blob.prototype), {
