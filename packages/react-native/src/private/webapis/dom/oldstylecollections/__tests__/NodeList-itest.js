@@ -10,7 +10,10 @@
 
 import '@react-native/fantom/src/setUpDefaultReactNativeEnvironment';
 
+import isUnreachable from '../../../../__tests__/utilities/isUnreachable';
 import {createNodeList} from '../NodeList';
+import * as Fantom from '@react-native/fantom';
+import nullthrows from 'nullthrows';
 
 describe('NodeList', () => {
   it('provides an array-like interface', () => {
@@ -30,6 +33,47 @@ describe('NodeList', () => {
     expect(collection.item(1)).toBe('b');
     expect(collection.item(2)).toBe('c');
     expect(collection.item(3)).toBe(null);
+  });
+
+  it('keeps the original indexed property when creating another collection', () => {
+    const element = {};
+    const collection = createNodeList([element]);
+    createNodeList([{}]);
+
+    expect(Object.getOwnPropertyDescriptor(collection, 0)).toEqual({
+      value: element,
+      writable: false,
+      enumerable: false,
+      configurable: false,
+    });
+    expect(collection[0]).toBe(element);
+  });
+
+  it('releases the last element when the collection becomes unreachable', () => {
+    let lastElement;
+    Fantom.runTask(() => {
+      const collection = createNodeList([{}, {}]);
+      lastElement = new WeakRef(collection[1]);
+    });
+
+    expect(isUnreachable(nullthrows(lastElement))).toBe(true);
+  });
+
+  it('releases earlier elements if collection creation throws', () => {
+    let firstElement;
+    Fantom.runTask(() => {
+      const elements = [{}, {}];
+      firstElement = new WeakRef(elements[0]);
+      Object.defineProperty(elements, 1, {
+        get() {
+          throw new Error('interrupted');
+        },
+      });
+
+      expect(() => createNodeList(elements)).toThrow('interrupted');
+    });
+
+    expect(isUnreachable(nullthrows(firstElement))).toBe(true);
   });
 
   it('is immutable (loose mode)', () => {
