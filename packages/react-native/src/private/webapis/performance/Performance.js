@@ -18,7 +18,6 @@ import type {
   DetailType,
   PerformanceMarkOptions,
   PerformanceMeasure,
-  PerformanceMeasureInit,
 } from './UserTiming';
 
 import DOMException from '../errors/DOMException';
@@ -60,12 +59,14 @@ const {now, reportMark, reportMeasure, getMarkTime, clearMarks, clearMeasures} =
   NativePerformance;
 let cachedTimeOrigin: ?DOMHighResTimeStamp;
 
-const MARK_OPTIONS_REUSABLE_OBJECT: PerformanceMarkOptions = {
+// Reuse options only when there is no detail. Otherwise these objects would
+// keep the last cloned detail alive after the entry is discarded.
+const MARK_OPTIONS_REUSABLE_OBJECT = {
   startTime: 0,
   detail: undefined,
 };
 
-const MEASURE_OPTIONS_REUSABLE_OBJECT: PerformanceMeasureInit = {
+const MEASURE_OPTIONS_REUSABLE_OBJECT = {
   name: '',
   startTime: 0,
   duration: 0,
@@ -170,7 +171,6 @@ class Performance {
       typeof markName === 'string' ? markName : String(markName);
 
     let resolvedStartTime;
-    let resolvedDetail;
 
     let startTime;
     let detail;
@@ -199,19 +199,15 @@ class Performance {
       resolvedStartTime = now();
     }
 
-    if (detail !== undefined) {
-      resolvedDetail = structuredClone(detail);
+    let options;
+    if (detail === undefined) {
+      options = MARK_OPTIONS_REUSABLE_OBJECT;
+      options.startTime = resolvedStartTime;
+    } else {
+      options = {startTime: resolvedStartTime, detail: structuredClone(detail)};
     }
 
-    // $FlowExpectedError[cannot-write]
-    MARK_OPTIONS_REUSABLE_OBJECT.startTime = resolvedStartTime;
-    // $FlowExpectedError[cannot-write]
-    MARK_OPTIONS_REUSABLE_OBJECT.detail = resolvedDetail;
-
-    const entry = new PerformanceMark(
-      resolvedMarkName,
-      MARK_OPTIONS_REUSABLE_OBJECT,
-    );
+    const entry = new PerformanceMark(resolvedMarkName, options);
 
     reportMark(resolvedMarkName, resolvedStartTime, entry);
 
@@ -383,16 +379,22 @@ class Performance {
       }
     }
 
-    // $FlowExpectedError[cannot-write]
-    MEASURE_OPTIONS_REUSABLE_OBJECT.name = resolvedMeasureName;
-    // $FlowExpectedError[cannot-write]
-    MEASURE_OPTIONS_REUSABLE_OBJECT.startTime = resolvedStartTime;
-    // $FlowExpectedError[cannot-write]
-    MEASURE_OPTIONS_REUSABLE_OBJECT.duration = resolvedDuration;
-    // $FlowExpectedError[cannot-write]
-    MEASURE_OPTIONS_REUSABLE_OBJECT.detail = resolvedDetail;
+    let options;
+    if (resolvedDetail === undefined) {
+      options = MEASURE_OPTIONS_REUSABLE_OBJECT;
+      options.name = resolvedMeasureName;
+      options.startTime = resolvedStartTime;
+      options.duration = resolvedDuration;
+    } else {
+      options = {
+        name: resolvedMeasureName,
+        startTime: resolvedStartTime,
+        duration: resolvedDuration,
+        detail: resolvedDetail,
+      };
+    }
 
-    const entry = createPerformanceMeasure(MEASURE_OPTIONS_REUSABLE_OBJECT);
+    const entry = createPerformanceMeasure(options);
 
     reportMeasure(
       resolvedMeasureName,
