@@ -115,26 +115,37 @@ ShadowNodeFamily::~ShadowNodeFamily() {
 
 AncestorList ShadowNodeFamily::getAncestors(
     const ShadowNode& ancestorShadowNode) const {
-  auto families = std::vector<const ShadowNodeFamily*>{};
-  auto ancestorFamily = ancestorShadowNode.family_.get();
-
+  // Snapshot each hint while the family is alive. An intermediate family
+  // can disappear if it no longer belongs to the requested revision.
+  std::vector<std::pair<const ShadowNodeFamily*, uint16_t>> families;
+  const auto* ancestorFamily = ancestorShadowNode.family_.get();
   auto family = this;
-  while ((family != nullptr) && family != ancestorFamily) {
-    families.push_back(family);
-    family = family->parent_.lock().get();
-  }
-
-  if (family != ancestorFamily) {
-    return {};
+  Shared parent;
+  while (family != ancestorFamily) {
+    families.emplace_back(family, family->initialIndex_);
+    parent = family->parent_.lock();
+    if (!parent) {
+      return {};
+    }
+    family = parent.get();
   }
 
   auto ancestors = AncestorList{};
+  ancestors.reserve(families.size());
   auto parentNode = &ancestorShadowNode;
-  for (auto it = families.rbegin(); it != families.rend(); it++) {
-    auto childFamily = *it;
+  for (auto it = families.rbegin(); it != families.rend(); ++it) {
+    const auto& [childFamily, index] = *it;
+    const auto& children = *parentNode->children_;
+    if (parentNode->childrenInInitialOrder_ && index < children.size() &&
+        children[index]->family_.get() == childFamily) {
+      ancestors.emplace_back(*parentNode, index);
+      parentNode = children[index].get();
+      continue;
+    }
+
     auto found = false;
     auto childIndex = 0;
-    for (const auto& childNode : *parentNode->children_) {
+    for (const auto& childNode : children) {
       if (childNode->family_.get() == childFamily) {
         ancestors.emplace_back(*parentNode, childIndex);
         parentNode = childNode.get();

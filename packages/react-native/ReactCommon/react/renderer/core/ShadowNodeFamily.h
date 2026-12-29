@@ -81,7 +81,7 @@ class ShadowNodeFamily final : public jsi::NativeState {
    * node and an index of the child of the parent node.
    * Returns an empty array if there is no ancestor-descendant relationship.
    * Can be called from any thread.
-   * The theoretical complexity of the algorithm is `O(ln(n))`. Use it wisely.
+   * Walks the parent chain and scans siblings when their order has changed.
    */
   AncestorList getAncestors(const ShadowNode &ancestorShadowNode) const;
 
@@ -205,6 +205,10 @@ class ShadowNodeFamily final : public jsi::NativeState {
    * Points to a family of all parent nodes of all nodes of the family.
    */
   ShadowNodeFamily::Weak parent_{};
+
+  // Written once with parent_. A revision can use this hint only if it
+  // verified every child's index, including that it fits in 16 bits.
+  uint16_t initialIndex_{0};
 
   /*
    * Represents a case where `parent_` is `nullptr`.

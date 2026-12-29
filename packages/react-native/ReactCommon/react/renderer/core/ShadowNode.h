@@ -250,6 +250,8 @@ class ShadowNode : public Sealable, public DebugStringConvertible, public jsi::N
  private:
   friend ShadowNodeFamily;
 
+  void setParentForChild(const ShadowNode &child, size_t index);
+
   /*
    * Clones the list of children (and creates a new `shared_ptr` to it) if
    * `childrenAreShared_` flag is `true`.
@@ -281,6 +283,9 @@ class ShadowNode : public Sealable, public DebugStringConvertible, public jsi::N
    * intents and purposes it should be treated as mounted.
    */
   mutable std::atomic<bool> hasBeenMounted_{false};
+
+  // True only when every child's original index is valid in this revision.
+  bool childrenInInitialOrder_{true};
 
   static Props::Shared propsForClonedShadowNode(const ShadowNode &sourceShadowNode, const Props::Shared &props);
 

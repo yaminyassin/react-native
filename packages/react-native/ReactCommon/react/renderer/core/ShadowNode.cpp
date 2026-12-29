@@ -97,8 +97,9 @@ ShadowNode::ShadowNode(
 
   traits_.set(ShadowNodeTraits::Trait::ChildrenAreShared);
 
+  size_t index = 0;
   for (const auto& child : *children_) {
-    child->family_->setParent(family_);
+    setParentForChild(*child, index++);
   }
 
   propagateUncullableTraitsFromChildren();
@@ -125,6 +126,8 @@ ShadowNode::ShadowNode(
       state_(fragment.state ? fragment.state : sourceShadowNode.state_),
       orderIndex_(sourceShadowNode.orderIndex_),
       family_(sourceShadowNode.family_),
+      childrenInInitialOrder_(
+          fragment.children || sourceShadowNode.childrenInInitialOrder_),
       traits_(sourceShadowNode.traits_) {
 
   react_native_assert(props_);
@@ -132,8 +135,9 @@ ShadowNode::ShadowNode(
   traits_.set(ShadowNodeTraits::Trait::ChildrenAreShared);
 
   if (fragment.children) {
+    size_t index = 0;
     for (const auto& child : *children_) {
-      child->family_->setParent(family_);
+      setParentForChild(*child, index++);
     }
     propagateUncullableTraitsFromChildren();
   }
@@ -255,6 +259,20 @@ void ShadowNode::sealRecursive() const {
 
 #pragma mark - Mutating Methods
 
+void ShadowNode::setParentForChild(const ShadowNode& child, size_t index) {
+  auto& childFamily = *child.family_;
+  if (!childFamily.hasParent_) {
+    childFamily.initialIndex_ = static_cast<uint16_t>(index);
+  }
+  childFamily.setParent(family_);
+
+  // A move, a repeated family or an overflowing index invalidates the
+  // shortcut for this parent, without changing any other revision.
+  if (childFamily.initialIndex_ != index) {
+    childrenInInitialOrder_ = false;
+  }
+}
+
 void ShadowNode::appendChild(const std::shared_ptr<const ShadowNode>& child) {
   ensureUnsealed();
 
@@ -263,7 +281,7 @@ void ShadowNode::appendChild(const std::shared_ptr<const ShadowNode>& child) {
       const_cast<std::vector<std::shared_ptr<const ShadowNode>>&>(*children_);
   children.push_back(child);
 
-  child->family_->setParent(family_);
+  setParentForChild(*child, children.size() - 1);
   propagateUncullableTraitsFromChildren();
 }
 
@@ -275,6 +293,9 @@ void ShadowNode::replaceChild(
 
   cloneChildrenIfShared();
   newChild->family_->setParent(family_);
+  if (!sameFamily(oldChild, *newChild)) {
+    childrenInInitialOrder_ = false;
+  }
 
   auto& children =
       const_cast<std::vector<std::shared_ptr<const ShadowNode>>&>(*children_);
