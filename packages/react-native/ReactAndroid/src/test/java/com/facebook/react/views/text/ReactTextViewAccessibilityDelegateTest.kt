@@ -12,6 +12,7 @@ import android.graphics.Color
 import android.os.Bundle
 import android.text.Layout
 import android.text.SpannableString
+import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.StaticLayout
 import android.text.TextPaint
@@ -138,6 +139,46 @@ class ReactTextViewAccessibilityDelegateTest {
     assertThat(nodeInfo.text.toString()).isEqualTo("Editable text")
     assertHasNoPlatformStyleSpans(nodeInfo.text)
     assertHasStyleSpans(view.text)
+  }
+
+  @Test
+  fun `link descriptions use the exact text of each range in text order`() {
+    val text = styledText("See 🧭 or مصر.")
+    text.setSpan(ReactClickableSpan(1), 10, 13, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    text.setSpan(ReactClickableSpan(2), 4, 6, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+
+    val links = ReactTextViewAccessibilityDelegate.AccessibilityLinks(text)
+
+    assertThat(links.size()).isEqualTo(2)
+    assertThat(links.getLinkById(0)?.description).isEqualTo("🧭")
+    assertThat(links.getLinkById(1)?.description).isEqualTo("مصر")
+    assertThat(links.getLinkBySpanPos(4, 6)?.id).isEqualTo(0)
+    assertThat(links.getLinkBySpanPos(10, 13)?.id).isEqualTo(1)
+  }
+
+  @Test
+  fun `link description skips spanned subsequences and full copies of mutable text`() {
+    val text =
+        object : SpannableStringBuilder("Read the docs") {
+          var copies = 0
+
+          override fun subSequence(startIndex: Int, endIndex: Int): CharSequence {
+            copies++
+            return super.subSequence(startIndex, endIndex)
+          }
+
+          override fun toString(): String {
+            copies++
+            return super.toString()
+          }
+        }
+    text.setSpan(ReactClickableSpan(1), 9, 13, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+
+    val links = ReactTextViewAccessibilityDelegate.AccessibilityLinks(text)
+
+    assertThat(text.copies).isZero()
+    text.replace(9, 13, "news")
+    assertThat(links.getLinkById(0)?.description).isEqualTo("docs")
   }
 
   @Test

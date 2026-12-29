@@ -11,7 +11,10 @@ import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.text.Layout
+import android.text.SpannableString
 import android.text.Spanned
+import android.text.SpannedString
+import android.text.TextUtils
 import android.text.style.ClickableSpan
 import android.view.View
 import android.view.accessibility.AccessibilityEvent
@@ -446,7 +449,14 @@ internal class ReactTextViewAccessibilityDelegate(
           }
 
           val link = AccessibleLink()
-          link.description = text.subSequence(start, end).toString()
+          // A spanned subsequence also copies spans. Slice the backing string when available
+          // and read only this range from mutable text.
+          link.description =
+              if (text is SpannableString || text is SpannedString) {
+                text.toString().substring(start, end)
+              } else {
+                TextUtils.substring(text, start, end)
+              }
           link.start = start
           link.end = end
           link.id = i
