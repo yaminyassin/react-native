@@ -21,9 +21,12 @@ import com.facebook.react.internal.featureflags.ReactNativeFeatureFlags
 import com.facebook.react.internal.featureflags.ReactNativeFeatureFlagsDefaults
 import com.facebook.react.internal.featureflags.ReactNativeFeatureFlagsForTests
 import com.facebook.testutils.shadows.ShadowArguments
+import java.util.PriorityQueue
 import java.util.concurrent.TimeUnit
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -307,6 +310,109 @@ class JavaTimerManagerTest {
     frameCallback.doFrame(firstFrameTime + 16_000_000L)
     verify(reactChoreographer, never())
         .postFrameCallback(eq(ReactChoreographer.CallbackType.TIMERS_EVENTS), any())
+  }
+
+  @Test
+  fun `cancelling timers preserves priority queue order for tied and mixed deadlines`() {
+    mockStatic(SystemClock::class.java).use { clock ->
+      val now = 1_000_000_000L
+      clock.`when`<Long> { nanoTime() }.thenReturn(now)
+      val manager = newTimerManager(keepTimersRunningWhileHostPaused = false)
+      manager.onHostResume()
+      val frame = postedTimerCallback()
+
+      // Compare with the original queue, including the order of callbacks that share a deadline.
+      val delays = LongArray(128) { (it * 5L) % 17 }
+      val expected = PriorityQueue<Int>(compareBy { delays[it] })
+      for (id in delays.indices) {
+        expected.add(id)
+        manager.createTimer(id, delays[id], repeat = false)
+        if (id % 3 == 2) {
+          expected.remove(id - 2)
+          manager.deleteTimer(id - 2)
+        }
+      }
+      for (id in delays.indices.reversed() step 5) {
+        expected.remove(id)
+        manager.deleteTimer(id)
+      }
+
+      frame.doFrame(now + 17_000_000L)
+      val fired = argumentCaptor<WritableArray>()
+      verify(timerExecutor).callTimers(fired.capture())
+      val batch = fired.firstValue
+      assertEquals(expected.size, batch.size())
+      repeat(batch.size()) { assertEquals(expected.remove(), batch.getInt(it)) }
+    }
+  }
+
+  @Test
+  fun `a callback can cancel a rescheduled interval and schedule another timer`() {
+    mockStatic(SystemClock::class.java).use { clock ->
+      var now = 1_000_000_000L
+      clock.`when`<Long> { nanoTime() }.thenAnswer { now }
+      val manager = newTimerManager(keepTimersRunningWhileHostPaused = false)
+      manager.onHostResume()
+      val frame = postedTimerCallback()
+      manager.createTimer(1, delay = 1, repeat = true)
+      manager.createTimer(2, delay = 10, repeat = false)
+      manager.createTimer(3, delay = 5, repeat = false)
+      doAnswer {
+            manager.deleteTimer(1)
+            manager.deleteTimer(3)
+            manager.createTimer(4, delay = 0, repeat = false)
+          }
+          .doNothing()
+          .whenever(timerExecutor)
+          .callTimers(any())
+
+      now += 2_000_000L
+      frame.doFrame(now)
+      now += 10_000_000L
+      frame.doFrame(now)
+      val fired = argumentCaptor<WritableArray>()
+      verify(timerExecutor, times(2)).callTimers(fired.capture())
+      assertEquals(1, fired.firstValue.size())
+      assertEquals(1, fired.firstValue.getInt(0))
+      assertEquals(2, fired.lastValue.size())
+      assertEquals(4, fired.lastValue.getInt(0))
+      assertEquals(2, fired.lastValue.getInt(1))
+    }
+  }
+
+  @Test
+  fun `the idle check skips intervals and finds a later one-shot until it is cancelled`() {
+    val manager = newTimerManager(keepTimersRunningWhileHostPaused = false)
+    manager.createTimer(1, delay = 1, repeat = true)
+    manager.createTimer(2, delay = 10, repeat = false)
+
+    assertFalse(manager.hasActiveTimersInRange(10))
+    assertTrue(manager.hasActiveTimersInRange(11))
+    manager.deleteTimer(2)
+    assertFalse(manager.hasActiveTimersInRange(11))
+  }
+
+  @Test
+  fun `deleting a reused ID removes only its latest timer`() {
+    mockStatic(SystemClock::class.java).use { clock ->
+      val now = 1_000_000_000L
+      clock.`when`<Long> { nanoTime() }.thenReturn(now)
+      val manager = newTimerManager(keepTimersRunningWhileHostPaused = false)
+      manager.onHostResume()
+      val frame = postedTimerCallback()
+      manager.createTimer(1, delay = 10, repeat = false)
+      manager.createTimer(1, delay = 0, repeat = false)
+      manager.deleteTimer(1)
+      manager.deleteTimer(1)
+      frame.doFrame(now + 1_000_000L)
+      verify(timerExecutor, never()).callTimers(any())
+
+      frame.doFrame(now + 11_000_000L)
+      val fired = argumentCaptor<WritableArray>()
+      verify(timerExecutor).callTimers(fired.capture())
+      assertEquals(1, fired.firstValue.size())
+      assertEquals(1, fired.firstValue.getInt(0))
+    }
   }
 
   @Test

@@ -29,7 +29,6 @@ import com.facebook.react.internal.featureflags.ReactNativeFeatureFlags
 import com.facebook.react.jstasks.HeadlessJsTaskContext
 import com.facebook.react.jstasks.HeadlessJsTaskEventListener
 import java.util.Collections
-import java.util.PriorityQueue
 import java.util.WeakHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.Volatile
@@ -49,12 +48,79 @@ public open class JavaTimerManager(
     private val reactChoreographer: ReactChoreographer,
     private val devSupportManager: DevSupportManager,
 ) : LifecycleEventListener, HeadlessJsTaskEventListener {
-  private class Timer(
-      val timerId: Int,
-      var targetTime: Long,
-      val interval: Long,
-      val repeat: Boolean,
-  )
+  private open class Timer(val timerId: Int, var targetTime: Long, val interval: Long) {
+    var heapIndex = -1
+
+    operator fun compareTo(other: Timer): Int = (targetTime - other.targetTime).sign
+  }
+
+  // Keep the repeat marker in the timer type so the heap index fits without growing each timer.
+  private class RepeatingTimer(timerId: Int, targetTime: Long, interval: Long) :
+      Timer(timerId, targetTime, interval)
+
+  // A min-heap guarded by timerGuard. Tracking positions lets deleteTimer remove an arbitrary
+  // timer in O(log n) without scanning the queue. Match PriorityQueue's handling of ties.
+  private class TimerQueue {
+    private var heap = arrayOfNulls<Timer>(TIMER_QUEUE_CAPACITY)
+    private var size = 0
+
+    fun isEmpty(): Boolean = size == 0
+
+    fun peek(): Timer? = heap[0]
+
+    fun hasActiveTimersInRange(rangeMs: Long): Boolean {
+      for (index in 0 until size) {
+        if (isTimerInRange(heap[index]!!, rangeMs)) return true
+      }
+      return false
+    }
+
+    fun add(timer: Timer) {
+      if (size == heap.size) heap = heap.copyOf(size + size / 2)
+      siftUp(size++, timer)
+    }
+
+    private fun place(index: Int, timer: Timer) {
+      heap[index] = timer
+      timer.heapIndex = index
+    }
+
+    private fun siftUp(start: Int, timer: Timer) {
+      var index = start
+      while (index > 0) {
+        val parent = (index - 1) / 2
+        val parentTimer = heap[parent]!!
+        if (timer >= parentTimer) break
+        place(index, parentTimer)
+        index = parent
+      }
+      place(index, timer)
+    }
+
+    fun remove(timer: Timer) {
+      val start = timer.heapIndex
+      if (start < 0) return
+      timer.heapIndex = -1
+      val last = heap[--size]!!
+      heap[size] = null
+      if (last === timer) return
+
+      // Fill the gap with the last timer. It can move down or up, but not both.
+      var index = start
+      while (index < size / 2) {
+        var child = 2 * index + 1
+        var childTimer = heap[child]!!
+        if (child + 1 < size && childTimer > heap[child + 1]!!) {
+          child++
+          childTimer = heap[child]!!
+        }
+        if (last <= childTimer) break
+        place(index, childTimer)
+        index = child
+      }
+      if (index == start) siftUp(index, last) else place(index, last)
+    }
+  }
 
   private val timerGuard = Any()
   private val idleCallbackGuard = Any()
@@ -80,9 +146,7 @@ public open class JavaTimerManager(
   private var frameIdleCallbackPosted = false
   private var sendIdleEvents = false
 
-  // We store timers sorted by finish time.
-  private val timers: PriorityQueue<Timer> =
-      PriorityQueue(TIMER_QUEUE_CAPACITY) { lhs, rhs -> (lhs.targetTime - rhs.targetTime).sign }
+  private val timers = TimerQueue()
 
   init {
     reactApplicationContext.addLifecycleEventListener(this)
@@ -257,10 +321,12 @@ public open class JavaTimerManager(
           // A negative interval would make the same timer due again in the current frame.
           // Bound it to the range of the nanosecond clock so adding it in milliseconds is safe.
           val interval = delay.coerceIn(0L, Long.MAX_VALUE / 1_000_000L)
-          Timer(timerId, now + interval, interval, repeat)
+          RepeatingTimer(timerId, now + interval, interval)
         } else {
           // Preserve the legacy interval and one-shot range checks.
-          Timer(timerId, now + delay, delay.toInt().toLong(), repeat)
+          val interval = delay.toInt().toLong()
+          if (repeat) RepeatingTimer(timerId, now + delay, interval)
+          else Timer(timerId, now + delay, interval)
         }
     synchronized(timerGuard) {
       if (!sleepEnabled) {
@@ -395,25 +461,8 @@ public open class JavaTimerManager(
    * @param rangeMs The time range, in ms, to check
    * @return True if there are pending timers within the given range; false otherwise
    */
-  internal fun hasActiveTimersInRange(rangeMs: Long): Boolean {
-    synchronized(timerGuard) {
-      val nextTimer =
-          timers.peek()
-              ?: // Timers queue is empty
-              return false
-      if (isTimerInRange(nextTimer, rangeMs)) {
-        // First check the next timer, so we can avoid iterating over the entire queue if it's
-        // already within range.
-        return true
-      }
-      for (timer in timers) {
-        if (isTimerInRange(timer, rangeMs)) {
-          return true
-        }
-      }
-    }
-    return false
-  }
+  internal fun hasActiveTimersInRange(rangeMs: Long): Boolean =
+      synchronized(timerGuard) { timers.hasActiveTimersInRange(rangeMs) }
 
   // Tracks whether any activity of the app is resumed, independently of the React host.
   private inner class AppForegroundTracker(private val application: Application) :
@@ -499,16 +548,15 @@ public open class JavaTimerManager(
       val frameTimeMillis = frameTimeNanos / 1000000
       val shouldPostNextFrame: Boolean
       synchronized(timerGuard) {
-        while (!timers.isEmpty() && timers.peek()!!.targetTime < frameTimeMillis) {
-          val timer = timers.poll()
-          if (timer == null) {
-            break
-          }
+        while (true) {
+          val timer = timers.peek() ?: break
+          if (timer.targetTime >= frameTimeMillis) break
+          timers.remove(timer)
           if (timersToCall == null) {
             timersToCall = Arguments.createArray()
           }
           timersToCall?.pushInt(timer.timerId)
-          if (timer.repeat) {
+          if (timer is RepeatingTimer) {
             timer.targetTime = frameTimeMillis + timer.interval
             timers.add(timer)
           } else {
@@ -519,7 +567,7 @@ public open class JavaTimerManager(
         // can enqueue more work such as rAF).
         shouldPostNextFrame =
             !ReactNativeFeatureFlags.enableIdleTimerStopAndroid() ||
-                timers.isNotEmpty() ||
+                !timers.isEmpty() ||
                 timersToCall != null
       }
       timersToCall?.let { timers ->
@@ -554,24 +602,24 @@ public open class JavaTimerManager(
         // zero-interval timer cannot be consumed twice in the same wake.
         val deferredRepeats = if (wakeup != null) mutableListOf<Timer>() else null
         while (true) {
-          val next = timers.peek() ?: break
+          val timer = timers.peek() ?: break
           if (
-              next.targetTime > frameTimeMillis ||
-                  (next.targetTime == frameTimeMillis && wakeup == null)
+              timer.targetTime > frameTimeMillis ||
+                  (timer.targetTime == frameTimeMillis && wakeup == null)
           ) {
             break
           }
-          val timer = timers.remove()
+          timers.remove(timer)
           val dueTimers = timersToCall ?: Arguments.createArray().also { timersToCall = it }
           dueTimers.pushInt(timer.timerId)
-          if (timer.repeat) {
+          if (timer is RepeatingTimer) {
             timer.targetTime = frameTimeMillis + timer.interval
             if (deferredRepeats != null) deferredRepeats.add(timer) else timers.add(timer)
           } else {
             timerIdsToTimers.remove(timer.timerId)
           }
         }
-        if (deferredRepeats != null) timers.addAll(deferredRepeats)
+        deferredRepeats?.forEach { timers.add(it) }
 
         val next = timers.peek()
         // A frame that fired timers stays armed; the callbacks may schedule more work (e.g. rAF).
@@ -652,6 +700,6 @@ public open class JavaTimerManager(
     private const val MINIMUM_SLEEP_INTERVAL_MS = 1000L
 
     private fun isTimerInRange(timer: Timer, rangeMs: Long): Boolean =
-        !timer.repeat && timer.interval < rangeMs
+        timer !is RepeatingTimer && timer.interval < rangeMs
   }
 }
