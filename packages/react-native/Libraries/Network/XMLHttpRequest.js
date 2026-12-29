@@ -15,6 +15,7 @@ import type {
   EventListener,
 } from '../../src/private/webapis/dom/events/EventTarget';
 import type Blob from '../Blob/Blob';
+import type {BlobData} from '../Blob/BlobTypes';
 import type {RequestBody} from './convertRequestBody';
 
 import Event from '../../src/private/webapis/dom/events/Event';
@@ -195,6 +196,7 @@ class XMLHttpRequest extends EventTarget {
   // $FlowFixMe[uninitialized-property] See https://fburl.com/flow-strict-property-init
   _responseType: ResponseType;
   _response: string = '';
+  _blobResponse: ?BlobData;
   // $FlowFixMe[uninitialized-property] See https://fburl.com/flow-strict-property-init
   _sent: boolean;
   _url: ?string = null;
@@ -224,6 +226,7 @@ class XMLHttpRequest extends EventTarget {
     this._hasError = false;
     this._headers = {};
     this._response = '';
+    this._blobResponse = null;
     this._responseType = '';
     this._sent = false;
     this._lowerCaseResponseHeaders = {};
@@ -306,8 +309,11 @@ class XMLHttpRequest extends EventTarget {
         break;
 
       case 'blob':
-        if (typeof this._response === 'object' && this._response) {
-          this._cachedResponse = BlobManager.createFromOptions(this._response);
+        if (this._blobResponse != null) {
+          this._cachedResponse = BlobManager.createFromOptions(
+            this._blobResponse,
+          );
+          this._blobResponse = null;
         } else if (this._response === '') {
           this._cachedResponse = BlobManager.createFromParts([]);
         } else {
@@ -401,6 +407,22 @@ class XMLHttpRequest extends EventTarget {
       return;
     }
     this._response = response;
+    if (this._responseType === 'blob') {
+      // The response getter may never run. Track the native bytes now, but
+      // only create and register a Blob when the caller reads the response.
+      const data: ?BlobData = typeof response === 'object' ? response : null;
+      const previous = this._blobResponse;
+      if (data == null || typeof data.blobId !== 'string') {
+        this._blobResponse = data;
+      } else if (
+        previous?.__collector != null &&
+        previous.blobId === data.blobId
+      ) {
+        this._blobResponse = {...data, __collector: previous.__collector};
+      } else {
+        this._blobResponse = BlobManager.withCollector(data);
+      }
+    }
     this._cachedResponse = undefined; // force lazy recomputation
     this.setReadyState(this.LOADING);
 

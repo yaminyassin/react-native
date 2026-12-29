@@ -116,17 +116,16 @@ class BlobManager {
     // $FlowFixMe[prop-missing]
     // $FlowFixMe[unsafe-object-assign]
     return Object.assign(Object.create(Blob.prototype), {
-      data:
-        // Reuse the collector instance when creating from an existing blob.
-        // This will make sure that the underlying resource is only deallocated
-        // when all blobs that refer to it are deallocated.
-        options.__collector == null
-          ? {
-              ...options,
-              __collector: createBlobCollector(options.blobId),
-            }
-          : options,
+      data: BlobManager.withCollector(options),
     });
+  }
+
+  // Share one collector across all JS references to a native resource. A
+  // second collector could release it while the other references are live.
+  static withCollector(options: BlobData): BlobData {
+    return options.__collector == null
+      ? {...options, __collector: createBlobCollector(options.blobId)}
+      : options;
   }
 
   /**
