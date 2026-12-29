@@ -10,6 +10,7 @@
 
 import '@react-native/fantom/src/setUpDefaultReactNativeEnvironment';
 
+import type {ScrollViewStickyHeaderProps} from '../ScrollViewStickyHeader';
 import type {HostInstance} from 'react-native';
 
 import useMergeRefs from '../../../Utilities/useMergeRefs';
@@ -69,6 +70,105 @@ describe('<ScrollView>', () => {
           <rn-view />
         </rn-scrollView>,
       );
+    });
+  });
+
+  describe('stickyHeaderIndices', () => {
+    let root: Fantom.Root;
+
+    beforeEach(() => {
+      root = Fantom.createRoot();
+    });
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+      root.destroy();
+      Fantom.runWorkLoop();
+    });
+
+    it('does not traverse the children again for each header layout', () => {
+      const onLayout = jest.fn();
+      const children = [
+        <View key="a:b" style={{height: 20}} onLayout={onLayout} />,
+        null,
+        [<View key="a=b" style={{height: 20}} onLayout={onLayout} />],
+      ];
+
+      Fantom.runTask(() => {
+        root.render(
+          <ScrollView stickyHeaderIndices={[0, 1]}>{children}</ScrollView>,
+        );
+      });
+
+      const toArray = jest.spyOn(React.Children, 'toArray');
+      Fantom.flushAllNativeEvents();
+      Fantom.runWorkLoop();
+
+      expect(onLayout).toHaveBeenCalledTimes(2);
+      expect(toArray).not.toHaveBeenCalledWith(children);
+    });
+
+    it('checks delayed layouts against current header keys and refs', () => {
+      const updates: Array<[?number, number]> = [];
+      const layouts = new Map<number, () => void>();
+
+      component Header(
+        ref?: React.RefSetter<
+          Readonly<interface {setNextHeaderY: (y: number) => void}>,
+        >,
+        ...props: ScrollViewStickyHeaderProps
+      ) {
+        const position = React.useRef<?number>(null);
+        React.useImperativeHandle(ref, () => ({
+          setNextHeaderY: (nextY: number) => {
+            updates.push([position.current, nextY]);
+          },
+        }));
+        return (
+          <View
+            onLayout={event => {
+              event.persist();
+              const y = event.nativeEvent.layout.y;
+              position.current = y;
+              layouts.set(y, () => props.onLayout(event));
+            }}>
+            {props.children}
+          </View>
+        );
+      }
+
+      function render(keys: Array<string>, indices: Array<number>) {
+        Fantom.runTask(() => {
+          root.render(
+            <ScrollView
+              stickyHeaderIndices={indices}
+              StickyHeaderComponent={Header}>
+              {keys.map(key => (
+                <View key={key} style={{height: 20}} />
+              ))}
+            </ScrollView>,
+          );
+        });
+        Fantom.flushAllNativeEvents();
+      }
+
+      render(['a', 'b', 'c'], [0, 2]);
+      const delayed = nullthrows(layouts.get(40));
+      Fantom.runTask(delayed);
+      expect(updates).toEqual([[0, 40]]);
+
+      // The header moved, so its old position is stale.
+      render(['a', 'c', 'b'], [0, 2]);
+      Fantom.runTask(delayed);
+      expect(updates).toEqual([[0, 40]]);
+
+      // The key matches again, with a different previous sticky header.
+      render(['a', 'b', 'c'], [1, 2]);
+      Fantom.runTask(delayed);
+      expect(updates).toEqual([
+        [0, 40],
+        [20, 40],
+      ]);
     });
   });
 
