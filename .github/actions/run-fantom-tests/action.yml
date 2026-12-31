@@ -1,4 +1,8 @@
 name: Run Fantom Tests
+inputs:
+  artifact-suffix:
+    description: Distinguish retry diagnostics from earlier attempts
+    default: ''
 runs:
   using: composite
   steps:
@@ -27,18 +31,8 @@ runs:
         chmod +x private/react-native-fantom/build/hermesc/hermesc
     - name: Run Fantom Tests
       shell: bash
-      run: |
-        for attempt in 1 2 3; do
-          echo "Attempt $attempt of 3"
-          if yarn fantom --ci; then
-            exit 0
-          fi
-          if [ "$attempt" -lt 3 ]; then
-            echo "Attempt $attempt failed. Retrying..."
-          fi
-        done
-        echo "All 3 attempts failed."
-        exit 1
+      # test-all.yml retries the entire job on a fresh runner.
+      run: yarn fantom --ci
       env:
         REACT_NATIVE_CI_USE_PREBUILT_FANTOM_TESTER: '1'
         LD_LIBRARY_PATH: ${{ github.workspace }}/private/react-native-fantom/build/tester
@@ -46,7 +40,7 @@ runs:
       if: ${{ always() }}
       uses: ./.github/actions/upload-artifact
       with:
-        name: fantom-screenshot-failures
+        name: fantom-screenshot-failures${{ inputs.artifact-suffix }}
         compression-level: 1
         if-no-files-found: ignore
         path: private/react-native-fantom/build/screenshot-failures
@@ -54,7 +48,7 @@ runs:
       if: ${{ always() }}
       uses: ./.github/actions/upload-artifact
       with:
-        name: run-fantom-tests-results
+        name: run-fantom-tests-results${{ inputs.artifact-suffix }}
         compression-level: 1
         path: |
           private/react-native-fantom/build/reports

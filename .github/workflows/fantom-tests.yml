@@ -7,6 +7,9 @@ permissions:
 on:
   workflow_call:
     inputs:
+      artifact-suffix:
+        type: string
+        default: ''
       fail-on-error:
         type: boolean
         default: false
@@ -32,6 +35,8 @@ jobs:
         id: run-tests
         continue-on-error: true
         uses: ./.github/actions/run-fantom-tests
+        with:
+          artifact-suffix: ${{ inputs.artifact-suffix }}
       - name: Report status
         id: report-status
         if: always()

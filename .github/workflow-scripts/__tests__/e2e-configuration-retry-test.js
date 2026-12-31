@@ -383,3 +383,35 @@ it.each([
     }
   },
 );
+
+describe('Fantom retries', () => {
+  const action = readWorkflow('../actions/run-fantom-tests/action.yml');
+  const command = action.runs.steps.find(
+    step => step.name === 'Run Fantom Tests',
+  );
+
+  it.each([0, 1, 139])('runs the suite once and propagates exit %i', code => {
+    const result = spawnSync(
+      '/bin/bash',
+      ['-e', '-c', `yarn() { echo "$*"; return ${code}; }\n${command.run}`],
+      {encoding: 'utf8'},
+    );
+    expect(result.stdout.trim()).toBe('fantom --ci');
+    expect(result.status).toBe(code);
+  });
+
+  it.each([1, 2])('retries failure on fresh runner %i only', attempt => {
+    const job = caller.jobs[`run_fantom_tests_retry_${attempt}`];
+    expect(job.with['artifact-suffix']).toBe(`-retry-${attempt}`);
+    for (const [result, status, retry] of [
+      ['success', 'success', false],
+      ['success', 'failure', true],
+      ['failure', '', true],
+      ['skipped', '', false],
+    ]) {
+      const needs = {[job.needs]: {result, outputs: {status}}};
+      expect(evaluate(job.if, {needs})).toBe(retry);
+      expect(evaluate(job.if, {needs, cancelled: () => true})).toBe(false);
+    }
+  });
+});
