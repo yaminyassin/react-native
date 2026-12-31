@@ -95,9 +95,12 @@ runs:
       with:
         name: fantom-runner-binary
         compression-level: 1
-        # Object files aren't needed to run the tests.
+        # Keep runtime libraries (including each tester's libjsi.so), but skip
+        # static archives and object files left by CMake and nested Ninja builds.
         path: |
           private/react-native-fantom/build/tester/
           private/react-native-fantom/build/tester-opt/
           private/react-native-fantom/build/hermesc/
           !private/react-native-fantom/build/**/CMakeFiles/
+          !private/react-native-fantom/build/**/*.a
+          !private/react-native-fantom/build/**/*.o
