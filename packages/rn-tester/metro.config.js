@@ -44,4 +44,13 @@ const config = {
   },
 };
 
-module.exports = mergeConfig(getDefaultConfig(__dirname), config);
+const metroConfig = mergeConfig(getDefaultConfig(__dirname), config);
+
+// One-off bundles in temporary worktrees can avoid persistent Watchman roots.
+module.exports =
+  process.env.RNTESTER_LOW_RESOURCE === '1'
+    ? mergeConfig(metroConfig, {
+        maxWorkers: Math.min(2, metroConfig.maxWorkers),
+        resolver: {useWatchman: false},
+      })
+    : metroConfig;

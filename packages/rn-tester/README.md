@@ -58,6 +58,21 @@ If you're using a physical device, run `adb reverse tcp:8081 tcp:8081` to make s
 
 See [Running on Device](https://reactnative.dev/docs/running-on-device) for additional instructions on using a physical device.
 
+### Bundling on a shared machine
+
+For a one-off bundle in a temporary worktree, set `RNTESTER_LOW_RESOURCE=1` on
+the command that starts Metro or runs the release build. For example, from the
+repository root, build for an x86_64 emulator with:
+
+```sh
+RNTESTER_LOW_RESOURCE=1 ./gradlew --no-parallel --max-workers=2 -PreactNativeArchitectures=x86_64 :packages:rn-tester:android:app:assembleRelease
+```
+
+This sets Metro's worker count to at most two and uses the local file crawler
+instead of registering another project with Watchman. An explicit Metro
+`--max-workers` option takes precedence. Leave the variable unset for normal
+interactive development, where Watchman can make repeated builds faster.
+
 ## Building from source
 
 Building the app on both iOS and Android means building the React Native framework from source. This way you're running the latest native and JS code the way you see it in your clone of the github repo.
