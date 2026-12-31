@@ -28,6 +28,8 @@ import path from 'node:path';
 export default async function globalSetup(
   globalConfig: {
     collectCoverage: boolean,
+    maxWorkers: number,
+    watchman: boolean,
     ...
   },
   projectConfig: {...},
@@ -36,7 +38,7 @@ export default async function globalSetup(
 
   validateEnvironmentVariables();
 
-  await startMetroServer();
+  await startMetroServer(globalConfig.maxWorkers, globalConfig.watchman);
 
   if (!isOSS) {
     await build(globalConfig.collectCoverage, {
@@ -47,20 +49,32 @@ export default async function globalSetup(
   }
 }
 
-async function startMetroServer() {
-  const metroConfig = await Metro.loadConfig({
+async function startMetroServer(maxWorkers: number, watchman: boolean) {
+  const config = await Metro.loadConfig({
     config: path.resolve(__dirname, '..', '..', 'config', 'metro.config.js'),
   });
 
+  // We need to reuse the same port across runs because can only set environment
+  // variables for workers in the first one.
   if (process.env.__FANTOM_METRO_PORT__ == null) {
     const availablePort = await findAvailablePort();
     process.env.__FANTOM_METRO_PORT__ = String(availablePort);
   }
 
-  // We need to reuse the same port across runs because can only set environment
-  // variables for workers in the first one.
-  // $FlowExpectedError[cannot-write]
-  metroConfig.server.port = Number(process.env.__FANTOM_METRO_PORT__);
+  // Metro has its own worker pool and file map. Apply Jest's limits to both
+  // without raising a lower limit set by the Metro config.
+  const metroConfig = {
+    ...config,
+    maxWorkers: Math.min(config.maxWorkers, maxWorkers),
+    resolver: {
+      ...config.resolver,
+      useWatchman: config.resolver.useWatchman && watchman,
+    },
+    server: {
+      ...config.server,
+      port: Number(process.env.__FANTOM_METRO_PORT__),
+    },
+  };
 
   const serverBaseUrl = `http://localhost:${metroConfig.server.port}`;
   const devToolLauncher: DevToolLauncher = {
