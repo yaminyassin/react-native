@@ -46,9 +46,17 @@ async function buildGeneratedTypes(): Promise<Set<string>> {
     files.clear();
 
     for (const [, dep] of dependencies) {
+      if (translatedFiles.has(dep)) {
+        continue;
+      }
+      const relativePath = path
+        .relative(REPO_ROOT, dep)
+        .split(path.sep)
+        .join('/');
       if (
-        !translatedFiles.has(dep) &&
-        !IGNORE_PATTERNS.some(pattern => micromatch.isMatch(dep, pattern))
+        !IGNORE_PATTERNS.some(pattern =>
+          micromatch.isMatch(relativePath, pattern),
+        )
       ) {
         files.add(dep);
       }
