@@ -134,7 +134,8 @@ text diagnostics and file paths. Full text diagnostics also remain when any
 required image preview is unavailable.
 
 GitHub Fantom jobs upload failed comparisons as the `fantom-screenshot-failures`
-artifact, grouped by test configuration and snapshot. Each comparison includes
+artifact, grouped by test configuration and snapshot. Retry jobs append
+`-retry-1` or `-retry-2` to the artifact name. Each comparison includes
 the expected, received and difference PNGs when available. Failures from earlier
 retries are retained even if a later attempt passes.
 

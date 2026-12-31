@@ -466,12 +466,15 @@ jobs:
     needs: run_fantom_tests
     if: ${{ !cancelled() && (needs.run_fantom_tests.outputs.status == 'failure' || needs.run_fantom_tests.result == 'failure') }}
     uses: ./.github/workflows/fantom-tests.yml
+    with:
+      artifact-suffix: -retry-1
 
   run_fantom_tests_retry_2:
     needs: run_fantom_tests_retry_1
     if: ${{ !cancelled() && (needs.run_fantom_tests_retry_1.outputs.status == 'failure' || needs.run_fantom_tests_retry_1.result == 'failure') }}
     uses: ./.github/workflows/fantom-tests.yml
     with:
+      artifact-suffix: -retry-2
       fail-on-error: true
 
   test_react_common_cxx:
