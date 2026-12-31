@@ -104,7 +104,9 @@ val hermesVersionProvider: Provider<String> =
             },
         )
 
-val ndkBuildJobs = Runtime.getRuntime().availableProcessors().toString()
+// CMake runs outside Gradle's worker pool. Respect a smaller --max-workers limit.
+val ndkBuildJobs =
+    minOf(Runtime.getRuntime().availableProcessors(), gradle.startParameter.maxWorkerCount).toString()
 val prefabHeadersDir = File("$buildDir/prefab-headers")
 
 // We inject the JSI directory used inside the Hermes build with the -DJSI_DIR config.

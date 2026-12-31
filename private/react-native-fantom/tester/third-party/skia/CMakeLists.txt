@@ -24,6 +24,12 @@ if(NOT FANTOM_NINJA)
   find_program(FANTOM_NINJA ninja REQUIRED)
 endif()
 
+# The nested Ninja process does not inherit the outer build's -j option.
+set(SKIA_NINJA_ARGS)
+if(FANTOM_BUILD_JOBS)
+  list(APPEND SKIA_NINJA_ARGS -j "${FANTOM_BUILD_JOBS}")
+endif()
+
 set(SKIA_GN_ARGS
   "is_official_build=true is_debug=false is_component_build=false"
   "skia_enable_gpu=false skia_enable_graphite=false skia_enable_pdf=false"
@@ -51,7 +57,7 @@ ExternalProject_Add(fantom_skia_build
   SOURCE_DIR "${SKIA_SOURCE_DIR}"
   DOWNLOAD_COMMAND "${Python3_EXECUTABLE}" "${SKIA_SOURCE_DIR}/bin/fetch-gn"
   CONFIGURE_COMMAND "${SKIA_SOURCE_DIR}/bin/gn" gen "${SKIA_BUILD_DIR}" "--root=${SKIA_SOURCE_DIR}" "--args=${SKIA_GN_ARGS}"
-  BUILD_COMMAND "${FANTOM_NINJA}" -C "${SKIA_BUILD_DIR}" skia
+  BUILD_COMMAND "${FANTOM_NINJA}" ${SKIA_NINJA_ARGS} -C "${SKIA_BUILD_DIR}" skia
   INSTALL_COMMAND ""
   BUILD_BYPRODUCTS "${SKIA_BUILD_DIR}/libskia.a"
 )
