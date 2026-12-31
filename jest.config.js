@@ -65,6 +65,12 @@ module.exports = {
   /** @type {ReadonlyArray<string>} */
   modulePathIgnorePatterns: [
     'scripts/.*/__fixtures__/',
+    // Native build trees include vendored package.json files, generated
+    // sources and headers. Keep them out of the Jest and Fantom file maps.
+    '<rootDir>/private/react-native-fantom/build/',
+    '<rootDir>/packages/react-native/ReactAndroid/build/',
+    '<rootDir>/packages/react-native/ReactAndroid/hermes-engine/build/',
+    '<rootDir>/packages/react-native/ReactAndroid/[.]cxx/',
     '<rootDir>/packages/react-native/sdks/hermes/',
     ...PODS_LOCATIONS,
   ],

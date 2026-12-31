@@ -53,6 +53,7 @@ module.exports = {
   transformIgnorePatterns: ['.*'],
   testRunner: '<rootDir>/private/react-native-fantom/runner/index.js',
   reporters: ['<rootDir>/private/react-native-fantom/reporter/index.js'],
+  modulePathIgnorePatterns: baseConfig.modulePathIgnorePatterns,
   watchPathIgnorePatterns: ['<rootDir>/private/react-native-fantom/build/'],
   globalSetup:
     '<rootDir>/private/react-native-fantom/runner/global-setup/setup.js',
