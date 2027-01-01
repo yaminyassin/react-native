@@ -5644,6 +5644,7 @@ declare class Process extends events$EventEmitter {
   chdir(directory: string): void;
   config: any;
   connected: boolean;
+  constrainedMemory(): number;
   cpuUsage(previousValue?: process$CPUUsage): process$CPUUsage;
   cwd(): string;
   disconnect?: () => void;

@@ -20,9 +20,7 @@ const path = require('node:path');
 // parallelism, concurrent bundle builds pile up faster than the
 // per-test DELETE eviction can free their dependency graphs. Cap
 // concurrency so the number of in-flight graphs stays bounded on
-// high-core machines, while still using all available CPUs on smaller
-// ones. The cap pairs with the Node heap size set in scripts/fantom.sh
-// (16 GB) to leave comfortable headroom over the observed peak.
+// high-core machines, including jobs with a smaller memory allowance.
 /** @type {() => number} */
 function getNumCpus() {
   if (typeof os.availableParallelism === 'function') {
@@ -32,8 +30,17 @@ function getNumCpus() {
   return cpus != null ? cpus.length : 1;
 }
 
+// Budget 2 GiB per in-flight suite for Jest, Metro and the native tester.
+// Node returns zero when the OS constraint is unknown. An explicit Jest
+// --maxWorkers still overrides this default.
+const memoryLimit = process.constrainedMemory();
+const memoryWorkers =
+  memoryLimit > 0 ? Math.floor(memoryLimit / (2 * 1024 ** 3)) : Infinity;
 /** @type {number} */
-const FANTOM_MAX_WORKERS = Math.max(1, Math.min(getNumCpus() - 1, 16));
+const FANTOM_MAX_WORKERS = Math.max(
+  1,
+  Math.min(getNumCpus() - 1, memoryWorkers, 16),
+);
 
 module.exports = {
   displayName: 'fantom',
