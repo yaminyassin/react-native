@@ -347,6 +347,7 @@ fun registerFantomTesterTasks(
             "-DFANTOM_CODEGEN_DIR=$buildDir/codegen",
             "-DFANTOM_THIRD_PARTY_DIR=$buildDir/third-party",
             "-DFANTOM_NINJA=$cmakePath/bin/ninja",
+            "-DFANTOM_SKIA_BUILD_DIR=$buildDir/skia",
             "-DREACT_ANDROID_DIR=$reactAndroidDir",
             "-DREACT_COMMON_DIR=$reactNativeDir/ReactCommon",
             "-DREACT_CXX_PLATFORM_DIR=$reactNativeDir/ReactCxxPlatform",
@@ -385,6 +386,10 @@ fun registerFantomTesterTasks(
 
 val buildFantomTesterDev = registerFantomTesterTasks("Dev", "Debug", testerBuildDir)
 val buildFantomTesterOpt = registerFantomTesterTasks("Opt", "Release", testerOptBuildDir)
+
+// Both variants use the same release-mode Skia build. Only one Ninja
+// invocation should write its outputs at a time, even in parallel builds.
+buildFantomTesterOpt.configure { mustRunAfter(buildFantomTesterDev) }
 
 // Compiles bytecode for `@fantom_mode opt` and `@fantom_js_bytecode` tests.
 // It comes from the same Hermes build as the VM linked into the tester.

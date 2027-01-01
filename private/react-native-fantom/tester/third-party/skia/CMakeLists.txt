@@ -8,7 +8,17 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 find_package(Threads REQUIRED)
 
 set(SKIA_SOURCE_DIR "${FANTOM_THIRD_PARTY_DIR}/skia")
-set(SKIA_BUILD_DIR "${CMAKE_CURRENT_BINARY_DIR}/out")
+# GN uses the same release flags for both Fantom variants. Gradle can
+# share the Ninja output directory while standalone builds stay local.
+if(FANTOM_SKIA_BUILD_DIR)
+  set(SKIA_BUILD_DIR "${FANTOM_SKIA_BUILD_DIR}")
+  # Cleaning either variant can delete libskia.a without invalidating the
+  # other's ExternalProject stamp. Let Ninja check the shared outputs.
+  set(SKIA_BUILD_ALWAYS ON)
+else()
+  set(SKIA_BUILD_DIR "${CMAKE_CURRENT_BINARY_DIR}/out")
+  set(SKIA_BUILD_ALWAYS OFF)
+endif()
 set(SKIA_RASTER_PIPELINE_HEADER "${SKIA_SOURCE_DIR}/src/opts/SkRasterPipeline_opts.h")
 file(READ "${SKIA_RASTER_PIPELINE_HEADER}" SKIA_RASTER_PIPELINE_SOURCE)
 set(SKIA_SCALAR_SELECTION "#if defined(SK_RASTER_PIPELINE_FORCE_SCALAR) || !defined(__clang__)\n    #define JUMPER_IS_SCALAR")
@@ -52,6 +62,7 @@ ExternalProject_Add(fantom_skia_build
   DOWNLOAD_COMMAND "${Python3_EXECUTABLE}" "${SKIA_SOURCE_DIR}/bin/fetch-gn"
   CONFIGURE_COMMAND "${SKIA_SOURCE_DIR}/bin/gn" gen "${SKIA_BUILD_DIR}" "--root=${SKIA_SOURCE_DIR}" "--args=${SKIA_GN_ARGS}"
   BUILD_COMMAND "${FANTOM_NINJA}" -C "${SKIA_BUILD_DIR}" skia
+  BUILD_ALWAYS ${SKIA_BUILD_ALWAYS}
   INSTALL_COMMAND ""
   BUILD_BYPRODUCTS "${SKIA_BUILD_DIR}/libskia.a"
 )
