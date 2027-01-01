@@ -43,7 +43,7 @@ runs:
       with:
         path: /github/home/.cache/ccache
         key:
-          v3-ccache-fantom-${{ github.job }}-${{ github.ref }}-${{ inputs.hermes-version }}-${{ hashFiles(
+          v4-ccache-fantom-${{ github.job }}-${{ github.ref }}-${{ inputs.hermes-version }}-${{ hashFiles(
           'packages/react-native/ReactAndroid/**/*.cpp',
           'packages/react-native/ReactAndroid/**/*.h',
           'packages/react-native/ReactAndroid/**/CMakeLists.txt',
@@ -55,9 +55,9 @@ runs:
           'private/react-native-fantom/tester/**/CMakeLists.txt'
           ) }}
         restore-keys: |
-          v3-ccache-fantom-${{ github.job }}-${{ github.ref }}-
-          v3-ccache-fantom-${{ github.job }}-
-          v3-ccache-fantom-
+          v4-ccache-fantom-${{ github.job }}-${{ github.ref }}-
+          v4-ccache-fantom-${{ github.job }}-
+          v4-ccache-fantom-
     - name: Show ccache stats (before)
       shell: bash
       run: ccache -s -v
@@ -67,8 +67,11 @@ runs:
         "$CXX" --version
         yarn workspace @react-native/fantom build
       env:
-        CC: clang-18
-        CXX: clang++-18
+        CC: /usr/bin/clang-18
+        CXX: /usr/bin/clang++-18
+        CMAKE_C_COMPILER_LAUNCHER: ccache
+        CMAKE_CXX_COMPILER_LAUNCHER: ccache
+        CCACHE_DIR: /github/home/.cache/ccache
         REACT_NATIVE_CI_HERMES_VERSION: ${{ inputs.hermes-version }}
     - name: Upload Fantom build logs
       if: ${{ always() }}

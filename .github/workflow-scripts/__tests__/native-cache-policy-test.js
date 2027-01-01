@@ -286,6 +286,35 @@ describe('release and signing cache isolation', () => {
 });
 
 describe('native cache policy', () => {
+  it('lets ReactCommon reuse the Fantom cache without a second writer', () => {
+    const runner = read('actions/build-fantom-runner/action.yml').runs.steps;
+    const jobs = read('workflows/test-all.yml').jobs;
+    const tests = jobs.test_react_common_cxx;
+    const producer = runner.find(step => step.id === 'restore-fantom-ccache');
+    const consumer = tests.steps.find(step =>
+      step.uses?.startsWith('actions/cache/restore@'),
+    );
+    const prefix = producer.with.key
+      .split('${{ github.ref }}')[0]
+      .replace('${{ github.job }}', 'build_fantom_runner');
+    expect(consumer.with['restore-keys'].split('\n')).toContain(prefix);
+    expect(consumer.with.path).toBe(producer.with.path);
+    expect(tests.needs).not.toContain('build_fantom_runner');
+    expect(
+      tests.steps.some(step => step.uses?.startsWith('actions/cache/save@')),
+    ).toBe(false);
+    const launcher = {
+      CMAKE_C_COMPILER_LAUNCHER: 'ccache',
+      CMAKE_CXX_COMPILER_LAUNCHER: 'ccache',
+      CCACHE_DIR: producer.with.path,
+    };
+    expect(runner.find(step => step.env?.CXX).env).toMatchObject(launcher);
+    expect(tests.steps.find(step => step.env?.CXX).env).toMatchObject({
+      ...launcher,
+      CCACHE_READONLY: '1',
+    });
+  });
+
   const android = read('actions/build-android/action.yml');
 
   it('keys Android snapshots by pristine native inputs rather than commits', () => {

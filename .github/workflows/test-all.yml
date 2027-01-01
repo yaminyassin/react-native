@@ -511,12 +511,29 @@ jobs:
         uses: ./.github/actions/yarn-install
       - name: Setup gradle
         uses: ./.github/actions/setup-gradle
+      # Both jobs build the same Debug CMake tree. Reuse an existing entry
+      # without waiting for the runner build or publishing a second cache.
+      - name: Restore Fantom ccache for ReactCommon
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: /github/home/.cache/ccache
+          key: v4-ccache-fantom-build_fantom_runner-${{ github.ref }}-${{ github.sha }}
+          restore-keys: |
+            v4-ccache-fantom-build_fantom_runner-${{ github.ref }}-
+            v4-ccache-fantom-build_fantom_runner-
       - name: Run ReactCommon C++ tests
         shell: bash
-        run: ./gradlew :private:react-native-fantom:testReactCommon
+        run: |
+          ccache -z
+          ./gradlew :private:react-native-fantom:testReactCommon
+          ccache -s
         env:
-          CC: clang-18
-          CXX: clang++-18
+          CC: /usr/bin/clang-18
+          CXX: /usr/bin/clang++-18
+          CMAKE_C_COMPILER_LAUNCHER: ccache
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
+          CCACHE_DIR: /github/home/.cache/ccache
+          CCACHE_READONLY: '1'
       - name: Upload test results
         if: ${{ always() }}
         uses: ./.github/actions/upload-artifact
