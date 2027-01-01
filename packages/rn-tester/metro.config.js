@@ -10,6 +10,7 @@
 
 'use strict';
 
+const nativeBuildPatterns = require('../../scripts/metro-native-block-list');
 const {getDefaultConfig} = require('@react-native/metro-config');
 const {mergeConfig} = require('metro-config');
 const path = require('node:path');
@@ -37,7 +38,7 @@ const config = {
     path.resolve(__dirname, '../react-native-test-library/common'),
   ],
   resolver: {
-    blockList: [/..\/react-native\/sdks\/hermes/],
+    blockList: nativeBuildPatterns,
     extraNodeModules: {
       'react-native': path.resolve(__dirname, '../react-native'),
     },
