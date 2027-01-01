@@ -6,13 +6,9 @@
 
 set -e
 
-
 if [[ -f "BUCK" && -z "$FANTOM_FORCE_OSS_BUILD" ]]; then
   export JS_DIR='..'
 else
-  if [[ "${REACT_NATIVE_CI_USE_PREBUILT_FANTOM_TESTER:-}" != 1 ]]; then
-    yarn workspace @react-native/fantom build --if-needed
-  fi
   export FANTOM_FORCE_OSS_BUILD=1
 fi
 

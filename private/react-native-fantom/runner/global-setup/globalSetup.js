@@ -22,6 +22,7 @@ import {
   unstable_DefaultToolLauncher as DefaultToolLauncher,
 } from '@react-native/dev-middleware';
 import * as Metro from 'metro';
+import {spawnSync} from 'node:child_process';
 import {Server} from 'node:net';
 import path from 'node:path';
 
@@ -37,6 +38,32 @@ export default async function globalSetup(
   process.env.__FANTOM_RUN_ID__ ??= `run-${Date.now()}`;
 
   validateEnvironmentVariables();
+
+  // Jest skips global setup for discovery and empty selections. Wait until
+  // we know a tester is needed, then build it before starting Metro.
+  if (isOSS && process.env.REACT_NATIVE_CI_USE_PREBUILT_FANTOM_TESTER !== '1') {
+    const jobs = Number(process.env.CMAKE_BUILD_PARALLEL_LEVEL);
+    const result = spawnSync('bash', ['build.sh', '--if-needed'], {
+      cwd: path.resolve(__dirname, '../..'),
+      stdio: 'inherit',
+      env: {
+        ...process.env,
+        CMAKE_BUILD_PARALLEL_LEVEL: String(
+          Number.isInteger(jobs) && jobs > 0
+            ? Math.min(jobs, globalConfig.maxWorkers)
+            : globalConfig.maxWorkers,
+        ),
+      },
+    });
+    if (result.error != null) {
+      throw result.error;
+    }
+    if (result.status !== 0) {
+      throw new Error(
+        `Fantom build failed (${result.signal ?? result.status})`,
+      );
+    }
+  }
 
   await startMetroServer(globalConfig.maxWorkers, globalConfig.watchman);
 
