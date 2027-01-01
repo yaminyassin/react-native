@@ -4,6 +4,7 @@
  * This source code is licensed under the MIT license found in the
  * LICENSE file in the root directory of this source tree.
  *
+ * @noflow
  * @format
  */
 
@@ -48,8 +49,9 @@ describe('reportFormattingErrors', () => {
     expect([...lines]).toEqual([4, 5, 6]);
   });
 
+  // Use JSON in the title so the NUL input stays escaped in JUnit XML.
   test.each(['../../../etc/passwd', '/absolute/path', `\0evil`])(
-    'rejects unsafe patch path %p',
+    'rejects unsafe patch path %j',
     unsafePath => {
       const patch = `diff --git a/file b/file
 --- a/file
