@@ -62,8 +62,8 @@ ExternalProject_Add(fantom_skia_build
   DOWNLOAD_COMMAND "${Python3_EXECUTABLE}" "${SKIA_SOURCE_DIR}/bin/fetch-gn"
   CONFIGURE_COMMAND "${SKIA_SOURCE_DIR}/bin/gn" gen "${SKIA_BUILD_DIR}" "--root=${SKIA_SOURCE_DIR}" "--args=${SKIA_GN_ARGS}"
   BUILD_COMMAND "${FANTOM_NINJA}" -C "${SKIA_BUILD_DIR}" skia
-  BUILD_ALWAYS ${SKIA_BUILD_ALWAYS}
   INSTALL_COMMAND ""
+  BUILD_ALWAYS ${SKIA_BUILD_ALWAYS}
   BUILD_BYPRODUCTS "${SKIA_BUILD_DIR}/libskia.a"
 )
 target_include_directories(harfbuzz INTERFACE "${SKIA_SOURCE_DIR}/third_party/externals/harfbuzz/src")
