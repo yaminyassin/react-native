@@ -658,6 +658,8 @@ android {
             "-DCMAKE_POLICY_DEFAULT_CMP0069=NEW",
         )
 
+        arguments.limitNativeBuildParallelism(gradle.startParameter.maxWorkerCount)
+
         targets(
             "reactnative",
             "jsi",
