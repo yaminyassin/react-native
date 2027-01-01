@@ -53,11 +53,12 @@ The formatting command uses pinned npm packages for Kotlin and Java and installs
 
 ## Working on a shared machine
 
-- Start with the smallest relevant test set. In a temporary checkout, use `yarn test --ci --maxWorkers=2 --no-watchman --runTestsByPath <files>` for Jest or `yarn fantom --maxWorkers=2 <pattern>` for Fantom. Put flags directly after the script name. A single large suite can still exhaust one worker's heap.
-- When several agents share a host, assign one owner to each expensive check for a given revision, configuration and toolchain. Share the command, commit and result. Run full checks on the combined changes and repeat affected checks after edits.
-- Queue native builds and emulator tests separately. Build before reserving a device, then reuse the installed debug app and Metro for JavaScript-only edits. For a single connected Android device, `yarn android --active-arch-only` skips unrelated architectures. Keep the full architecture matrix for release validation.
-- Before starting an x86_64 emulator, prepare the debug APK with `./gradlew --no-parallel --max-workers=2 -PreactNativeArchitectures=x86_64 :packages:rn-tester:android:app:assembleDebug`. Substitute the target ABI as needed. Gradle's limit applies per invocation, so coordinate across worktrees.
-- If a job is killed, check memory and swap before retrying. Reduce overlapping jobs and record the interruption separately from test failures. When provider capacity is exhausted, keep completed findings and resume unfinished work after capacity returns.
+- Start with the smallest relevant test set. In a temporary checkout, use `yarn test --ci --maxWorkers=2 --no-watchman --runTestsByPath <files>` for Jest or `yarn fantom --maxWorkers=2 --watchman=false <pattern>` for Fantom. Put flags directly after the script name.
+- Assign one owner to each expensive check for the same revision, configuration and toolchain. Share the command, commit and result. Repeat affected checks after edits and run full checks on the combined changes.
+- Queue native builds and emulator tests separately. Before reserving an x86_64 emulator, prepare the debug APK with `./gradlew --no-parallel --max-workers=2 -PreactNativeArchitectures=x86_64 :packages:rn-tester:android:app:assembleDebug`. Substitute the target ABI as needed. With a single connected device, `yarn android --active-arch-only` selects its architecture. Keep the full matrix for release validation.
+- Reuse the installed debug app and Metro for JavaScript-only edits in the same checkout. Check which worktree Metro serves before relying on its results.
+- Budget CPU and memory across worktrees. Gradle and Jest limits apply to individual invocations. Native tools may have their own worker pools, and a single large suite can exhaust a worker's heap. After a kill, check the job's memory limit, available RAM and swap before retrying. Reduce overlap and record the interruption separately from test failures.
+- When a provider reaches its usage limit, save completed findings and pending checks. Resume unfinished work when capacity returns.
 
 ## Gotchas
 
