@@ -11,6 +11,7 @@
 
 'use strict';
 
+const nativeBuildPaths = require('./jest/nativeBuildPaths');
 // $FlowFixMe[cannot-resolve-module]
 // $FlowFixMe[untyped-import]
 const {defaults} = require('jest-config');
@@ -65,7 +66,7 @@ module.exports = {
   /** @type {ReadonlyArray<string>} */
   modulePathIgnorePatterns: [
     'scripts/.*/__fixtures__/',
-    '<rootDir>/packages/react-native/sdks/hermes/',
+    ...nativeBuildPaths,
     ...PODS_LOCATIONS,
   ],
   unmockedModulePathPatterns: [
