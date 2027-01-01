@@ -21,9 +21,15 @@ plugins {
 val cmakeVersion = System.getenv("CMAKE_VERSION") ?: "3.30.5"
 val cmakePath = "${getSDKPath()}/cmake/$cmakeVersion"
 val cmakeBinaryPath = "${cmakePath}/bin/cmake"
-// CMake runs outside Gradle's worker pool. Respect a smaller --max-workers limit.
+// Explicit -j overrides CMAKE_BUILD_PARALLEL_LEVEL, so include both limits.
+val cmakeJobLimit = System.getenv("CMAKE_BUILD_PARALLEL_LEVEL")?.toIntOrNull()
 val ndkBuildJobs =
-    minOf(Runtime.getRuntime().availableProcessors(), gradle.startParameter.maxWorkerCount).toString()
+    minOf(
+            Runtime.getRuntime().availableProcessors(),
+            gradle.startParameter.maxWorkerCount,
+            cmakeJobLimit?.takeIf { it > 0 } ?: Int.MAX_VALUE,
+        )
+        .toString()
 
 fun getSDKPath(): String {
   val androidSdkRoot = System.getenv("ANDROID_SDK_ROOT")
