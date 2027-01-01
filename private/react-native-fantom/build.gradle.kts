@@ -21,7 +21,15 @@ plugins {
 val cmakeVersion = System.getenv("CMAKE_VERSION") ?: "3.30.5"
 val cmakePath = "${getSDKPath()}/cmake/$cmakeVersion"
 val cmakeBinaryPath = "${cmakePath}/bin/cmake"
-val ndkBuildJobs = Runtime.getRuntime().availableProcessors().toString()
+// Explicit -j overrides CMAKE_BUILD_PARALLEL_LEVEL, so include both limits.
+val cmakeJobLimit = System.getenv("CMAKE_BUILD_PARALLEL_LEVEL")?.toIntOrNull()
+val ndkBuildJobs =
+    minOf(
+            Runtime.getRuntime().availableProcessors(),
+            gradle.startParameter.maxWorkerCount,
+            cmakeJobLimit?.takeIf { it > 0 } ?: Int.MAX_VALUE,
+        )
+        .toString()
 
 fun getSDKPath(): String {
   val androidSdkRoot = System.getenv("ANDROID_SDK_ROOT")
@@ -330,6 +338,7 @@ fun registerFantomTesterTasks(
         dependsOn(prepareAllDependencies)
         workingDir(testerDir)
         inputs.dir(testerDir)
+        inputs.property("nativeBuildJobs", ndkBuildJobs)
         inputs.property(
             "hermesSourceTag",
             providers.gradleProperty("react.internal.fantomHermesTag").orElse(""),
@@ -346,6 +355,7 @@ fun registerFantomTesterTasks(
             "-DCMAKE_BUILD_TYPE=$buildType",
             "-DFANTOM_CODEGEN_DIR=$buildDir/codegen",
             "-DFANTOM_THIRD_PARTY_DIR=$buildDir/third-party",
+            "-DFANTOM_BUILD_JOBS=$ndkBuildJobs",
             "-DFANTOM_NINJA=$cmakePath/bin/ninja",
             "-DREACT_ANDROID_DIR=$reactAndroidDir",
             "-DREACT_COMMON_DIR=$reactNativeDir/ReactCommon",
