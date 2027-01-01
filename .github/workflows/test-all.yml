@@ -567,6 +567,7 @@ jobs:
         uses: ./.github/actions/test-js
         with:
           node-version: ${{ matrix.node-version }}
+          flow-checked: ${{ needs.lint.result == 'success' }}
 
   build_js_types:
     runs-on: ubuntu-latest

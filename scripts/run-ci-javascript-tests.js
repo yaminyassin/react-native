@@ -59,8 +59,11 @@ try {
   describe('Test: Validate JS API snapshot');
   execAndLog(`${YARN_BINARY} run build-types --validate`);
 
-  describe('Test: Flow check');
-  execAndLog(`${YARN_BINARY} run flow-check`);
+  // Test All runs the same native Flow binary in its prerequisite lint job.
+  if (process.env.REACT_NATIVE_CI_FLOW_CHECKED !== 'true') {
+    describe('Test: Flow check');
+    execAndLog(`${YARN_BINARY} run flow-check`);
+  }
 
   /*
    * Build @react-native/codegen and  @react-native/codegen-typescript-test
