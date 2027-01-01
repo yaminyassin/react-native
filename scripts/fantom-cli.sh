@@ -38,6 +38,6 @@ else
 fi
 
 # Match the heap headroom used by `fantom.sh` for the in-process Metro server.
-export NODE_OPTIONS='--max-old-space-size=16384'
+export NODE_OPTIONS="--max-old-space-size=16384${NODE_OPTIONS:+ $NODE_OPTIONS}"
 
 node private/react-native-fantom/repl/index.js "$@"

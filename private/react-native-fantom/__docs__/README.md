@@ -137,6 +137,12 @@ repository:
 yarn fantom <regexForTestFiles>
 ```
 
+When Node reports an OS memory limit, Fantom budgets 2 GiB per Jest worker
+by default, with at least one worker. This is a scheduling estimate. A large
+suite can still exceed the available memory. To set the worker count
+explicitly, use `yarn fantom --maxWorkers=2 <regexForTestFiles>`. The
+launcher also respects a heap limit supplied in `NODE_OPTIONS`.
+
 Similar to Jest, you can also run Fantom in watch mode using `--watch`:
 
 ```shell

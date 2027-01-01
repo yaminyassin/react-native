@@ -19,10 +19,10 @@ fi
 # The Fantom Jest process hosts a single shared Metro server. Each test
 # triggers a fresh Metro bundle build whose dependency graph (transformed
 # modules, source maps, inverse-deps, file-watcher subscription) lives in
-# memory until the per-test DELETE evicts it. With the maxWorkers cap in
-# jest.config.js (~16 in-flight bundles at peak), 16 GB gives ~40% heap
-# headroom over the observed steady state of ~6 GB.
-export NODE_OPTIONS='--max-old-space-size=16384'
+# memory until the per-test DELETE evicts it. Keep the 16 GiB default for
+# large runs. Node uses the last occurrence of a singleton option, so a
+# caller can still set a smaller heap alongside other options.
+export NODE_OPTIONS="--max-old-space-size=16384${NODE_OPTIONS:+ $NODE_OPTIONS}"
 
 # Parse arguments to extract custom flags
 ARGS=()
