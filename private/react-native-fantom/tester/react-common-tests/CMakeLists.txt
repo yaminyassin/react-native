@@ -66,6 +66,9 @@ configure_file(
   COPYONLY)
 
 get_target_property(react_common_tests_LIBS fantom_tester LINK_LIBRARIES)
+# Only the Fantom renderer needs Skia. Keep its GN build and HarfBuzz
+# dependency out of the ReactCommon unit test targets.
+list(REMOVE_ITEM react_common_tests_LIBS fantom_skia)
 
 # Pre-existing failures in OSS, on macOS and Linux alike, excluded by gtest
 # name per test target.
