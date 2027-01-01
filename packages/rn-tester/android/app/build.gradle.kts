@@ -5,6 +5,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
+import com.facebook.react.tasks.internal.utils.limitNativeBuildParallelism
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 
 plugins {
@@ -112,6 +113,9 @@ android {
             "debug",
         ) // This will later be used to control the test apk build type
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    externalNativeBuild {
+      cmake { arguments.limitNativeBuildParallelism(gradle.startParameter.maxWorkerCount) }
+    }
     buildConfigField("String", "JS_MAIN_MODULE_NAME", "\"js/RNTesterApp.android\"")
     buildConfigField("String", "BUNDLE_ASSET_NAME", "\"RNTesterApp.android.bundle\"")
     buildConfigField("Boolean", "IS_INTERNAL_BUILD", "false")

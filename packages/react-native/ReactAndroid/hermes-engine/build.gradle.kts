@@ -6,6 +6,7 @@
  */
 
 import com.facebook.react.tasks.internal.*
+import com.facebook.react.tasks.internal.utils.limitNativeBuildParallelism
 import de.undercouch.gradle.tasks.download.Download
 import org.apache.tools.ant.taskdefs.condition.Os
 
@@ -364,6 +365,8 @@ android {
         )
 
         arguments("-DHERMESVM_HEAP_HV_MODE=HEAP_HV_PREFER32")
+
+        arguments.limitNativeBuildParallelism(gradle.startParameter.maxWorkerCount)
 
         targets("hermesvm")
       }
