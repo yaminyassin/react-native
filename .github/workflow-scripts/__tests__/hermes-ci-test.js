@@ -486,3 +486,79 @@ echo "$CI_TEST_RESPONSE"
     },
   );
 });
+
+describe('Apple Hermes build parallelism', () => {
+  let directory;
+
+  beforeEach(() => {
+    directory = fs.mkdtempSync(path.join(os.tmpdir(), 'hermes jobs '));
+    for (const [command, script] of Object.entries({
+      sysctl: 'echo 12',
+      'xcode-select': 'echo /Developer',
+      xcodebuild: 'echo "Xcode 16.0"',
+      cmake: 'echo "$*"',
+    })) {
+      fs.writeFileSync(
+        path.join(directory, command),
+        `#!/bin/bash\n${script}\n`,
+        {
+          mode: 0o755,
+        },
+      );
+    }
+    fs.mkdirSync(
+      path.join(
+        directory,
+        'hermes-engine/build/iphonesimulator/lib/hermesvm.framework',
+      ),
+      {recursive: true},
+    );
+  });
+
+  afterEach(() => fs.rmSync(directory, {recursive: true, force: true}));
+
+  it.each([
+    [undefined, 12],
+    ['2', 2],
+    ['24', 12],
+    ['0', 12],
+    ['invalid', 12],
+  ])('selects a job count for CMAKE_BUILD_PARALLEL_LEVEL=%s', (limit, jobs) => {
+    const result = spawnSync(
+      '/bin/bash',
+      [
+        '-e',
+        '-c',
+        `
+          . "$UTILS/build-apple-framework.sh"
+          build_host_hermesc
+          . "$UTILS/build-hermesc-xcode.sh" host jsi
+          . "$UTILS/build-hermes-xcode.sh" 1.0 host/ImportHostCompilers.cmake jsi
+        `,
+      ],
+      {
+        cwd: directory,
+        encoding: 'utf8',
+        env: {
+          PATH: directory + path.delimiter + process.env.PATH,
+          UTILS: path.join(
+            root,
+            'packages/react-native/sdks/hermes-engine/utils',
+          ),
+          CMAKE_BINARY: 'cmake',
+          PODS_ROOT: directory,
+          PLATFORM_NAME: 'iphonesimulator',
+          CMAKE_BUILD_PARALLEL_LEVEL: limit,
+        },
+      },
+    );
+    expect(result.status).toBe(0);
+    const builds = result.stdout
+      .split('\n')
+      .filter(line => line.startsWith('--build'));
+    expect(builds).toHaveLength(3);
+    for (const command of builds) {
+      expect(command.endsWith(` -j ${jobs}`)).toBe(true);
+    }
+  });
+});

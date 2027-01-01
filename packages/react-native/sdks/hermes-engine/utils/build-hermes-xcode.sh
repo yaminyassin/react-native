@@ -93,10 +93,11 @@ echo "Configure Apple framework"
 
 echo "Build Apple framework"
 
+build_jobs=$(bash "$(dirname "${BASH_SOURCE[0]}")/get-build-jobs.sh")
 "$CMAKE_BINARY" \
   --build "${PODS_ROOT}/hermes-engine/build/${PLATFORM_NAME}" \
   --target hermesvm \
-  -j "$(sysctl -n hw.ncpu)"
+  -j "$build_jobs"
 
 echo "Copy Apple framework to destroot/Library/Frameworks"
 

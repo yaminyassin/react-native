@@ -14,6 +14,7 @@ jsi_path="$1"
 # We want to make sure that hermesc is built for mac.
 # So we clean the environment with env -i, and explicitly set SDKROOT to macosx
 SDKROOT=$(xcode-select -p)/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk
+build_jobs=$(bash "$(dirname "${BASH_SOURCE[0]}")/get-build-jobs.sh")
 
 env -i \
   PATH="$PATH" \
@@ -23,4 +24,4 @@ env -i \
 env -i \
   PATH="$PATH" \
   SDKROOT="$SDKROOT" \
-  "$CMAKE_BINARY" --build "$hermesc_dir_path" --target hermesc -j "$(sysctl -n hw.ncpu)"
+  "$CMAKE_BINARY" --build "$hermesc_dir_path" --target hermesc -j "$build_jobs"

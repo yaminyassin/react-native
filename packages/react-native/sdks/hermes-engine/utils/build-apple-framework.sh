@@ -15,7 +15,7 @@ BUILD_TYPE=${BUILD_TYPE:-Debug}
 HERMES_PATH="$CURR_SCRIPT_DIR/.."
 REACT_NATIVE_PATH=${REACT_NATIVE_PATH:-$CURR_SCRIPT_DIR/../../..}
 
-NUM_CORES=$(sysctl -n hw.ncpu)
+NUM_CORES=$(bash "$CURR_SCRIPT_DIR/get-build-jobs.sh")
 
 PLATFORMS=("macosx" "iphoneos" "iphonesimulator" "catalyst" "xros" "xrsimulator" "appletvos" "appletvsimulator")
 
