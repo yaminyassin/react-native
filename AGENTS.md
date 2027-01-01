@@ -51,6 +51,15 @@ For Fantom tests, follow [Test structure](private/react-native-fantom/__docs__/R
 
 The formatting command uses pinned npm packages for Kotlin and Java and installs pinned Ruff through Python. To format every language, install a JDK with Java 17 or newer, Python 3 with pip, and a Swift 6.3 or newer toolchain in addition to Node and Yarn. Each language wrapper checks its own requirements and prints installation guidance when something is missing; `yarn format` then skips that language and continues formatting the others. Swift formatting accepts either `swift-format` or `swift format` from the installed toolchain.
 
+## Working on a shared machine
+
+- Start with the smallest relevant test set. In a temporary checkout, use `yarn test --ci --maxWorkers=2 --no-watchman --runTestsByPath <files>` for Jest or `yarn fantom --maxWorkers=2 --watchman=false <pattern>` for Fantom. Put flags directly after the script name.
+- Assign one owner to each expensive check for the same revision, configuration and toolchain. Share the command, commit and result. Repeat affected checks after edits and run full checks on the combined changes.
+- Queue native builds and emulator tests separately. Before reserving an x86_64 emulator, prepare the debug APK with `./gradlew --no-parallel --max-workers=2 -PreactNativeArchitectures=x86_64 :packages:rn-tester:android:app:assembleDebug`. Substitute the target ABI as needed. With a single connected device, `yarn android --active-arch-only` selects its architecture. Keep the full matrix for release validation.
+- Reuse the installed debug app and Metro for JavaScript-only edits in the same checkout. Check which worktree Metro serves before relying on its results.
+- Budget CPU and memory across worktrees. Gradle and Jest limits apply to individual invocations. Native tools may have their own worker pools, and a single large suite can exhaust a worker's heap. After a kill, check the job's memory limit, available RAM and swap before retrying. Reduce overlap and record the interruption separately from test failures.
+- When a provider reaches its usage limit, save completed findings and pending checks. Resume unfinished work when capacity returns.
+
 ## Gotchas
 
 - `yarn install` dirties the working tree: a `preinstall` hook (`scripts/try-set-hermes-compiler-prebuilt.js`) resolves the `hermes-compiler` placeholder in `packages/react-native/package.json` (`0.0.0` → a real version) and touches `yarn.lock`. Expected — do not commit it.
