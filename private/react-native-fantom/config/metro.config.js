@@ -11,6 +11,7 @@
 
 'use strict';
 
+const nativeBuildPatterns = require('../../../scripts/metro-native-block-list');
 const {getDefaultConfig} = require('@react-native/metro-config');
 const {mergeConfig} = require('metro-config');
 const path = require('node:path');
@@ -31,7 +32,10 @@ const config = {
     update: () => {},
   },
   resolver: {
-    blockList: /\/RendererProxy\.fb\.js$/, // Disable dependency injection for the renderer
+    blockList: [
+      /\/RendererProxy\.fb\.js$/, // Disable dependency injection for the renderer
+      ...nativeBuildPatterns,
+    ],
     sourceExts:
       JS_DIR != null
         ? ['fb.js', ...rnTesterConfig.resolver.sourceExts]
